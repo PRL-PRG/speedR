@@ -30,7 +30,8 @@ local({
 
   # the server, in R_HOME/fir (impls/fir/build.sh), on the helper CPUs; a
   # shell beside it kills it when R exits. It compiles its C with GCC 14, as
-  # FIŘ is built (build.sh), with its own flags
+  # FIŘ is built (build.sh), with its own flags. R runs without a PATH (bench
+  # gives it its own environment): the server gets one, its JDK first
   start_server <- function() {
     cpus <- Sys.getenv("SPEEDR_HELPER_CPUS")
     if (!nzchar(cpus)) fail("no SPEEDR_HELPER_CPUS: FIŘ's compile server needs CPUs beside R's")
@@ -38,7 +39,7 @@ local({
     server_log <<- tempfile("fir-server-", fileext = ".log")
     classpath <- paste(file.path(root, "server", c("classes", "lib/*")), collapse = ":")
     script <- sprintf(paste(
-      "cd %s && CC=gcc-14 R_BIN=%s bin/java -Djava.io.tmpdir=%s -cp %s org.prlprg.server.CompileServer --port 0 > %s 2>&1 &",
+      "cd %s && PATH=$PWD/bin:/usr/local/bin:/usr/bin:/bin CC=gcc-14 R_BIN=%s bin/java -Djava.io.tmpdir=%s -cp %s org.prlprg.server.CompileServer --port 0 > %s 2>&1 &",
       "j=$!; while kill -0 %d 2>/dev/null && kill -0 $j 2>/dev/null; do sleep 1; done; kill $j 2>/dev/null"),
       shQuote(root), shQuote(file.path(R.home(), "bin", "R")), shQuote(tempdir()), shQuote(classpath),
       shQuote(server_log), Sys.getpid())
