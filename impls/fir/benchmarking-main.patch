@@ -1,0 +1,1290 @@
+diff --git a/README.md b/README.md
+index a2be8d14b..f98dcfdf0 100644
+--- a/README.md
++++ b/README.md
+@@ -50,6 +50,8 @@ If the dev container is too slow, you can also setup on the host machine. To do
+ - Test and static anaylses with `make check` or `mvn verify`
+ - Format with `make format` or `mvn spotless:apply`. This requires to have `npm` installed.
+ 
++Use the [rbench driver](benchmarks/README.md) to measure peak FIŘ JIT performance.
++
+ ## Troubleshooting
+ 
+ - **Problem:** In Maven, `Could not find or initialize a local git repository. A repository is required`
+diff --git a/benchmarks/README.md b/benchmarks/README.md
+new file mode 100644
+index 000000000..173a23e5b
+--- /dev/null
++++ b/benchmarks/README.md
+@@ -0,0 +1,275 @@
++# FIŘ JIT benchmarks
++
++Use an x86-64 Linux machine with the [build dependencies](#build-dependencies-on-ubuntu).
++
++## 1. Clone the compiler with its submodules
++
++```sh
++git clone --recurse-submodules --branch r-benchmarking https://github.com/PRL-PRG/r-compile-server.git rcs
++cd rcs
++```
++
++If the branch is local, use the [Git bundle instructions](#clone-a-local-branch).
++
++## 2. Build
++
++```sh
++make -C client/rcp setup CC=gcc-14 CXX=g++-14
++make -C proto
++make -C client/rsh install
++make -C server rbench-build
++```
++
++## 3. Clone r-benchmarks
++
++```sh
++git clone https://github.com/PRL-PRG/r-benchmarks.git ../r-benchmarks
++```
++
++## 4. Install uv
++
++```sh
++curl -LsSf https://astral.sh/uv/install.sh | sh
++export PATH="$HOME/.local/bin:$PATH"
++```
++
++## 5. Run
++
++Run these commands from the compiler repository root.
++
++```sh
++mkdir -p out
++./benchmarks/rbench-fir.py --rbench-root ../r-benchmarks \
++  --include '^shootout/fasta/fasta/' \
++  --cc gcc-14 --runs 1 --warmups 50 --iterations 5 \
++  --json out/fasta.json
++```
++
++Add `--dry` to check the selection.
++Use `--rbench-root` to select the r-benchmarks checkout.
++
++## Replicates
++
++Each rbench benchmark defines one workload and its input size.
++Use `--runs` to set the number of replicates per benchmark.
++The default is five replicates.
++The driver gives each replicate a `runN` label.
++Bench runs each label once.
++
++For each replicate, Bench starts the driver with the internal `--worker` argument.
++The worker copies the corpus into a temporary directory.
++The worker starts one compile server on a free loopback port and one R process.
++It stops the server at the end of the replicate.
++
++Multiple replicates show how the runtime varies between processes.
++Each replicate uses its own compiler state.
++Use `--runs 1` to get one replicate per selected benchmark.
++
++## Warmup and samples
++
++By default, each replicate runs 50 warmup calls and collects 10 measured calls.
++The default JIT threshold is 10 calls per tier.
++Use `--runs`, `--warmups`, `--iterations`, and `--jit-threshold` to change these values.
++The `--timeout` limit covers the full process in seconds.
++
++The FIŘ profile connects to the compile server and enables JIT tiering in `rbench_prepare()` after setup.
++The rbench harness then runs `execute(size)` for the sum of the warmup and measured calls.
++The rbench controller marks the first `--warmups` samples as warmup in the report.
++The RCP baseline collects feedback for the compile server.
++During warmup, R requests and loads lazy versions of the optimized code.
++
++The harness runs a forced GC before each call.
++At the harness flush after GC, the profile waits for pending replies and checks the counters during warmup.
++A quiet call starts and ends in the optimized tier.
++Its counters stay the same and there are no pending requests.
++With the default threshold, the profile requires 11 consecutive quiet calls at the end of warmup.
++
++The profile disables the GNU R JIT before the timed calls.
++If compilation fails or resumes during measurement, the replicate fails.
++If compilation continues at the end of warmup, the replicate fails.
++The driver checks the FIŘ status again after the harness returns.
++It publishes the timing samples only if the full replicate passes these checks.
++
++The runtime metric covers each call to `execute(size)`, with any GC that occurs during that call.
++The harness runs forced GC before it starts the timer.
++The final summary gives the median of the process medians and the range of those medians.
++The `elapsed` metric covers the full replicate, which includes setup and warmup.
++The `fir_compile_ms` metric gives the total wall time of completed compile requests at the server.
++The JSON sample also gives the time and kind of each request.
++This metric covers FIŘ and C compilation, and the preparation of their results on the server.
++It excludes network time, client compilation, and the time to load code in R.
++
++Repeat the pilot with `--warmups 80`.
++Compare the process medians before you measure the full suite.
++Use the server log to verify that the server received the `execute` request with an RCP recording.
++The `SpeedTest/prg/data` benchmark generates data and reads and writes a file inside `execute`.
++Its timing includes those operations.
++
++## Compare with GNU R
++
++Build stock GNU R in a separate directory.
++Use the release in `R/VERSION`.
++Use the same C compiler and the default reference BLAS for both builds.
++Run these commands from the compiler repository root.
++
++```sh
++r_version=$(awk 'NR == 1 {print $1}' R/VERSION)
++mkdir -p out/gnu-r
++r_archive="out/R-$r_version.tar.gz"
++if [ ! -f "$r_archive" ]; then
++  curl -fsSL "https://cloud.r-project.org/src/base/R-${r_version%%.*}/R-$r_version.tar.gz" \
++    -o "$r_archive"
++fi
++tar -xzf "$r_archive" -C out/gnu-r --strip-components=1
++(
++  cd out/gnu-r
++  CC=gcc-14 CXX=g++-14 CFLAGS='-g -O2' CXXFLAGS='-g -O2' CPPFLAGS='-g -O2' ./configure
++  make -j8
++)
++
++R/bin/Rscript --vanilla -e 'print(getRversion())'
++out/gnu-r/bin/Rscript --vanilla -e 'print(getRversion())'
++```
++
++Make sure the two commands print the same R version.
++Pass the stock binary to rbench with `--R`.
++Use the same workload sizes, warmup count, replicate count, and sample count for both runs.
++The stock runner includes the warmup calls in `--iterations`.
++It marks the first `--warmups` calls as warmup in the JSON report.
++Use only calls with `warmup: false` for the comparison.
++GNU R keeps its standard JIT enabled for the full run.
++
++```sh
++rbench_dir="$PWD/../r-benchmarks"
++
++./benchmarks/rbench-fir.py --rbench-root "$rbench_dir" --include '^shootout/' \
++  --cc gcc-14 --runs 3 --warmups 50 --iterations 5 \
++  --json out/fir.json --dir out/fir-runs
++uv run --project "$rbench_dir" --locked "$rbench_dir/rbench.py" \
++  --R "$PWD/out/gnu-r/bin/R" --include '^shootout/' \
++  --runs 3 --warmups 50 --iterations 55 \
++  --json out/gnu-r.json --dir out/gnu-r-runs
++```
++
++For only `fasta`, use `'^shootout/fasta/fasta/'` in the FIŘ command.
++Use `'^shootout/fasta/fasta$'` in the stock command.
++The FIŘ filter includes a slash for the `runN` label.
++
++For each implementation, calculate the median of the measured calls in each process.
++Use the median of those process medians for the workload comparison.
++Compare workloads with successful replicates and matching results.
++
++## Shootout results
++
++This run compared FIŘ with stock GNU R 4.5.2 on the same Linux x86-64 host.
++Each of the 37 workloads had three replicates per implementation.
++Each valid replicate supplied five measured calls.
++GNU R completed all 37 workloads.
++FIŘ and GNU R had identical printed output for all 24 comparable workloads.
++
++The archived FIŘ run used an adaptive warmup of 40 to 42 calls in the valid replicates.
++The current driver uses a fixed number of warmup calls.
++
++FIŘ took more time on all 24 pairs.
++The geometric mean of the FIŘ-to-GNU R runtime ratios was 1.32.
++The 13 FIŘ failures include 12 bytecode stack mismatches and one unsupported deoptimization.
++
++- The paired results show the median runtime and the compilation time for each workload. [comparison.json](comparison.json)
++- The FIŘ report gives the individual samples, the compile request times, and the failures. [fir.json](fir.json)
++- The GNU R report gives the individual samples and their warmup flags. [gnu-r.json](gnu-r.json)
++- The manifest gives the revisions, the build details, the workload sizes, and the run settings. [manifest.json](manifest.json)
++
++## Additional setup
++
++### Select workloads and save reports
++
++Use `--list` to see the workload names.
++Use `--include '^shootout/'` to select the full suite.
++Use `--exclude` to remove workloads from the selection.
++Use `--csv` for a CSV report.
++Use `--dir` to save the output from each process.
++Use `./benchmarks/rbench-fir.py --help` for the full list of options.
++
++### Build dependencies on Ubuntu
++
++On Ubuntu 26.04, install the build tools before you clone the repositories.
++
++```sh
++sudo apt-get update
++sudo apt-get install -y --no-install-recommends \
++  ca-certificates curl git rsync make gcc-14 g++-14 gfortran binutils-dev \
++  libbz2-dev libcairo2-dev libcurl4-openssl-dev libicu-dev libjpeg-dev \
++  liblzma-dev libpango1.0-dev libpcre2-dev libpng-dev libreadline-dev \
++  libssl-dev libtiff5-dev libx11-dev libxt-dev zlib1g-dev \
++  patch texinfo pkg-config xz-utils locales python3 python3-venv \
++  llvm-17 llvm-17-dev clang-17 libgrpc++-dev protobuf-compiler \
++  protobuf-compiler-grpc libprotobuf-dev libabsl-dev libxxhash-dev \
++  openjdk-26-jdk-headless
++sudo locale-gen en_US.UTF-8
++export LANG=en_US.UTF-8
++export JAVA_HOME=/usr/lib/jvm/java-26-openjdk-amd64
++export PATH="$JAVA_HOME/bin:$PATH"
++java -version
++```
++
++### CRAN rsync fallback
++
++If the vendored R build cannot get the recommended packages through `rsync`, use the CRAN release archive.
++Run these commands from the compiler repository root.
++
++```sh
++mkdir -p out
++output_dir="$PWD/out"
++r_version=$(awk 'NR == 1 {print $1}' R/VERSION)
++recommended="$output_dir/cran/src/contrib/$r_version/Recommended"
++mkdir -p "$recommended"
++curl -fsSL "https://cloud.r-project.org/src/base/R-${r_version%%.*}/R-$r_version.tar.gz" \
++  -o "$output_dir/R-$r_version.tar.gz"
++tar -xzf "$output_dir/R-$r_version.tar.gz" -C "$recommended" \
++  --strip-components=4 --wildcards "R-$r_version/src/library/Recommended/*.tar.gz"
++CRAN_RSYNC="$output_dir/cran" make -C client/rcp setup CC=gcc-14 CXX=g++-14
++```
++
++Then continue with `make -C proto` in the [build step](#2-build).
++
++### Clone a local branch
++
++If the `r-benchmarking` branch is local, create a Git bundle from the checkout that has the branch.
++Copy the bundle to the new machine.
++Replace `user@new-host` with the SSH destination.
++
++```sh
++git bundle create /tmp/rcs-r-benchmarking.bundle r-benchmarking
++scp /tmp/rcs-r-benchmarking.bundle user@new-host:
++```
++
++On the new machine, replace step 1 with these commands.
++
++```sh
++git clone --recurse-submodules --branch r-benchmarking "$HOME/rcs-r-benchmarking.bundle" rcs
++cd rcs
++```
++
++### Benchmark revision and R packages
++
++For the same workloads and sizes as the archived shootout run, use this revision.
++
++```sh
++git -C ../r-benchmarks checkout --detach 86c5182ce98e9380734d4557283c73e1984e061e
++```
++
++If a workload needs more R packages, install them in the vendored R library.
++
++```sh
++R/bin/Rscript --vanilla -e '
++  packages <- c("Matrix", "MASS", "clusterGeneration")
++  missing <- setdiff(packages, rownames(installed.packages(lib.loc = .Library)))
++  if (length(missing)) install.packages(missing, lib = .Library, repos = "https://cloud.r-project.org")
++  stopifnot(all(packages %in% rownames(installed.packages(lib.loc = .Library))))
++'
++```
++
++### Rebuild after a change
++
++Use `make -C client/rsh install` again after a change to the client.
++Use `make -C server rbench-build` again after a change to the server.
+diff --git a/benchmarks/fir-profile.R b/benchmarks/fir-profile.R
+new file mode 100644
+index 000000000..ba1f827f2
+--- /dev/null
++++ b/benchmarks/fir-profile.R
+@@ -0,0 +1,70 @@
++local({
++    if (!requireNamespace("rcp", quietly = TRUE)) {
++        stop("Install rcp in the vendored R library", call. = FALSE)
++    }
++    status <- compiler::cmpfun(getFromNamespace("rsh_fir_status", "rsh"))
++    drain <- compiler::cmpfun(rsh::rsh_fir_drain)
++    tier <- compiler::cmpfun(rsh::rsh_jit_tier)
++    threshold <- as.integer(Sys.getenv("RCS_RBENCH_THRESHOLD"))
++    warmups <- as.integer(Sys.getenv("RCS_RBENCH_WARMUPS"))
++    calls <- as.integer(commandArgs(trailingOnly = TRUE)[[2L]])
++    completed <- 0L
++    quiet <- 0L
++    before <- NULL
++    before_tier <- NULL
++    settled <- NULL
++
++    prepare <- function() {
++        port <- as.integer(Sys.getenv("RCS_RBENCH_PORT"))
++        if (typeof(.GlobalEnv$execute) != "closure") {
++            stop("Expected the benchmark to define an execute closure", call. = FALSE)
++        }
++        rsh::rsh_fir_connect("127.0.0.1", port)
++        compiler::enableJIT(2L)
++        rsh::rsh_jit_enable(threshold)
++    }
++
++    before_iteration <- compiler::cmpfun(function() {
++        if (completed <= warmups) {
++            drain()
++            after <- status()
++            after_tier <- tier(.GlobalEnv$execute)
++            if (after[["failed"]] != 0) {
++                stop("FIŘ compilation or code load failed during warmup", call. = FALSE)
++            }
++            if (identical(before_tier, "optimized") && after_tier == "optimized" &&
++                identical(after, before) && after[["outstanding"]] == 0) {
++                quiet <<- quiet + 1L
++            } else {
++                quiet <<- 0L
++            }
++            if (completed == warmups) {
++                if (quiet <= threshold) {
++                    stop(sprintf(
++                        "FIŘ did not settle after %d warmup calls (tier %s). Increase --warmups.",
++                        warmups, after_tier
++                    ), call. = FALSE)
++                }
++                compiler::enableJIT(0L)
++                settled <<- after
++            }
++            before <<- after
++            before_tier <<- after_tier
++        }
++        completed <<- completed + 1L
++    })
++
++    verify <- compiler::cmpfun(function() {
++        if (completed != calls) {
++            stop("Expected one pre-timing flush per harness iteration", call. = FALSE)
++        }
++        if (is.null(settled) || !identical(status(), settled) ||
++            tier(.GlobalEnv$execute) != "optimized") {
++            stop("FIŘ compilation activity during measurement", call. = FALSE)
++        }
++    })
++
++    assign("rbench_prepare", prepare, envir = .GlobalEnv)
++    assign(".rbench_fir_before_iteration", before_iteration, envir = .GlobalEnv)
++    assign(".rbench_fir_verify", verify, envir = .GlobalEnv)
++})
+diff --git a/benchmarks/rbench-fir.py b/benchmarks/rbench-fir.py
+new file mode 100755
+index 000000000..fc33f8b0f
+--- /dev/null
++++ b/benchmarks/rbench-fir.py
+@@ -0,0 +1,440 @@
++#!/usr/bin/env -S uv run --script
++# /// script
++# requires-python = ">=3.12"
++# dependencies = ["bench"]
++#
++# [tool.uv.sources]
++# bench = { git = "https://github.com/PRL-PRG/bench.git", rev = "085fac1713663b93b0f5c8778f335122068f297f" }
++# ///
++"""Measure FIŘ with rbench."""
++
++import argparse
++from collections import defaultdict
++from dataclasses import field
++import os
++from pathlib import Path
++import platform
++import re
++import shutil
++import signal
++from statistics import median
++import subprocess
++import sys
++import tempfile
++import time
++
++
++SCRIPT = Path(__file__).resolve()
++ROOT = SCRIPT.parent.parent
++R_HOME = ROOT / "R"
++SERVER = ROOT / "server"
++LIBRARIES = SERVER / "target/rbench-classpath"
++BASE_ENV = SERVER / "target/classes/org/prlprg/session/latest-baseenv.RDS"
++READY = re.compile(r"RCS_READY ([1-9][0-9]*)\n")
++
++
++def wait_for_port(server, log, deadline):
++    deadline = min(deadline, time.monotonic() + 30)
++    with log.open(encoding="utf-8", errors="replace") as lines:
++        while time.monotonic() < deadline:
++            if server.poll() is not None:
++                raise RuntimeError(
++                    f"Compile server exited with status {server.returncode}"
++                )
++            offset = lines.tell()
++            line = lines.readline()
++            if line.endswith("\n"):
++                match = READY.fullmatch(line)
++                if match:
++                    port = int(match[1])
++                    if port > 65535:
++                        raise RuntimeError(f"Invalid compile server port {port}")
++                    return port
++            else:
++                lines.seek(offset)
++                time.sleep(0.05)
++    raise RuntimeError("The compile server did not start within 30 seconds")
++
++
++def stop_server(server):
++    if server.poll() is None:
++        server.terminate()
++        try:
++            server.wait(timeout=5)
++        except subprocess.TimeoutExpired:
++            server.kill()
++            server.wait()
++
++
++def terminate_group():
++    # rbench gives the replicate its own process group.
++    if os.getpgrp() == os.getpid():
++        previous = signal.signal(signal.SIGTERM, signal.SIG_IGN)
++        try:
++            os.killpg(os.getpgrp(), signal.SIGTERM)
++        finally:
++            signal.signal(signal.SIGTERM, previous)
++
++
++def read_frames(path, name, iterations):
++    head = f"====== {name}, iteration "
++    with path.open(encoding="utf-8", errors="replace") as output:
++        lines = [line.rstrip("\n") for line in output if line.startswith(head)]
++    if len(lines) != 2 * iterations:
++        raise RuntimeError(
++            "The R harness did not return the expected number of samples"
++        )
++    prefix = re.escape(head)
++    ms = r"[0-9]+\.[0-9]{3} ms"
++    for i in range(iterations):
++        if lines[
++            2 * i
++        ] != f"====== {name}, iteration {i} started ======" or not re.fullmatch(
++            rf"{prefix}{i} completed in {ms} \(gc {ms}, forced-gc {ms}, cpu {ms}\) ======",
++            lines[2 * i + 1],
++        ):
++            raise RuntimeError(f"Invalid timing frame for call {i + 1}")
++    return lines
++
++
++def run_harness(args, work, file, deadline, port):
++    profile = SCRIPT.with_name("fir-profile.R")
++    expression = """
++        local({
++            harness <- new.env(parent = globalenv())
++            # The harness flushes stdout after forced GC and before the timer starts.
++            harness$flush <- compiler::cmpfun(function(con) {
++                .rbench_fir_before_iteration()
++                base::flush(con)
++            })
++            source(Sys.getenv("RCS_RBENCH_HARNESS"), local = harness)
++            .rbench_fir_verify()
++        })
++    """
++    calls = args.warmups + args.iterations
++    env = {
++        **os.environ,
++        "TMPDIR": str(work),
++        "R_ENABLE_JIT": "0",
++        "R_JIT_STRATEGY": "3",
++        "RCS_RBENCH_PORT": str(port),
++        "RCS_RBENCH_THRESHOLD": str(args.threshold),
++        "RCS_RBENCH_WARMUPS": str(args.warmups),
++    }
++    r_output = work / "r.log"
++    try:
++        with r_output.open("wb") as output:
++            run = subprocess.run(
++                [
++                    str(args.r),
++                    "--no-echo",
++                    "--vanilla",
++                    "-e",
++                    expression,
++                    "--args",
++                    str(file),
++                    str(calls),
++                    str(args.size),
++                    str(profile),
++                ],
++                cwd=file.parent,
++                env=env,
++                stdout=output,
++                timeout=max(0, deadline - time.monotonic()),
++                check=False,
++            )
++        if run.returncode != 0:
++            raise RuntimeError(f"The R harness exited with status {run.returncode}")
++        return read_frames(r_output, file.stem, calls)
++    finally:
++        if r_output.exists():
++            with r_output.open(encoding="utf-8", errors="replace") as source:
++                shutil.copyfileobj(source, sys.stderr)
++
++
++def run_fir(args, work, file, deadline):
++    if (platform.system(), platform.machine()) != ("Linux", "x86_64"):
++        raise RuntimeError("FIŘ benchmarks require Linux x86-64 with RCP")
++    if not args.r.samefile(R_HOME / "bin/R"):
++        raise RuntimeError(
++            "Build and use the vendored R with `make -C client/rcp setup`"
++        )
++    if not LIBRARIES.is_file() or not BASE_ENV.is_file():
++        raise RuntimeError(
++            "Build the compiler server with `make -C server rbench-build`"
++        )
++
++    log = work / "server.log"
++    classpath = os.pathsep.join(
++        [str(SERVER / "target/classes"), LIBRARIES.read_text().strip()]
++    )
++    java_env = {
++        **os.environ,
++        "R_HOME": str(R_HOME),
++        "R_BIN": str(args.r),
++        "CC": args.cc,
++    }
++    with log.open("wb") as output:
++        server = subprocess.Popen(
++            [
++                args.java,
++                f"-Djava.io.tmpdir={work}",
++                "-cp",
++                classpath,
++                "org.prlprg.server.CompileServer",
++                "--port",
++                "0",
++            ],
++            cwd=ROOT,
++            env=java_env,
++            stdout=output,
++            stderr=subprocess.STDOUT,
++        )
++    try:
++        port = wait_for_port(server, log, deadline)
++        print(f"Compile server PID {server.pid}, port {port}", file=sys.stderr)
++        frames = run_harness(args, work, file, deadline, port)
++        if server.poll() is not None:
++            raise RuntimeError(f"Compile server exited with status {server.returncode}")
++        return frames
++    except (OSError, RuntimeError, subprocess.TimeoutExpired, KeyboardInterrupt):
++        terminate_group()
++        raise
++    finally:
++        stop_server(server)
++        print("Compile server log", file=sys.stderr)
++        with log.open(encoding="utf-8", errors="replace") as source:
++            shutil.copyfileobj(source, sys.stderr)
++
++
++def run_replicate(args):
++    if not args.r.is_file():
++        raise RuntimeError(f"Missing R binary {args.r}")
++    deadline = time.monotonic() + args.timeout
++    with tempfile.TemporaryDirectory(dir=args.scratch) as work:
++        work = Path(work)
++        # Setup functions can write caches beside the benchmark.
++        corpus = work / "corpus"
++        shutil.copytree(args.corpus, corpus)
++        file = corpus / args.benchmark
++        if not file.is_file():
++            raise RuntimeError(f"Missing benchmark file {args.corpus / args.benchmark}")
++        frames = run_fir(args, work, file, deadline)
++        # Publish the batch after the harness verifies all samples.
++        print("\n".join(frames), flush=True)
++
++
++def worker(argv):
++    parser = argparse.ArgumentParser()
++    parser.add_argument("scratch", type=Path)
++    parser.add_argument("corpus", type=Path)
++    parser.add_argument("benchmark", type=Path)
++    parser.add_argument("size", type=int)
++    parser.add_argument("r", type=Path)
++    parser.add_argument("java")
++    parser.add_argument("cc")
++    parser.add_argument("threshold", type=int)
++    parser.add_argument("warmups", type=int)
++    parser.add_argument("iterations", type=int)
++    parser.add_argument("timeout", type=float)
++    args = parser.parse_args(argv)
++    try:
++        run_replicate(args)
++    except subprocess.TimeoutExpired:
++        print(
++            f"The replicate exceeded its {args.timeout:g} second limit", file=sys.stderr
++        )
++        return 124
++    except (OSError, RuntimeError) as error:
++        print(error, file=sys.stderr)
++        return 1
++    return 0
++
++
++def summarize(report):
++    medians = defaultdict(list)
++    for execution in report.executions:
++        if execution.is_failure():
++            continue
++        runtime = [
++            sample.value
++            for iteration in execution.iterations
++            if not iteration.warmup
++            for sample in iteration.samples
++            if sample.metric == "runtime"
++        ]
++        if runtime:
++            medians[execution.suite, execution.benchmark].append(median(runtime))
++    if medians:
++        print("\nProcess medians (ms)")
++    for (suite, name), values in sorted(medians.items()):
++        print(
++            f"  {suite}/{name}  {median(values):.3f} "
++            f"[{min(values):.3f} .. {max(values):.3f}] ({len(values)} processes)"
++        )
++
++
++def main():
++    from bench import (
++        BenchError,
++        Metric,
++        SharedBenchParams,
++        SystemProbe,
++        Time,
++        bench_app,
++    )
++    from bench.core.process import interrupted
++
++    env_checkout = os.environ.get("RBENCH_ROOT")
++
++    class Params(SharedBenchParams):
++        rbench_root: Path | None = field(
++            default=Path(env_checkout) if env_checkout else None,
++            metadata={
++                "help": "Path to the r-benchmarks checkout. Defaults to RBENCH_ROOT."
++            },
++        )
++        R: Path = R_HOME / "bin/R"
++        java: str = "java"
++        cc: str = "gcc"
++        benchmarks: Path | None = field(
++            default=None, metadata={"help": "Use a different benchmark directory."}
++        )
++        runs: int = field(
++            default=5, metadata={"help": "Separate replicates per benchmark."}
++        )
++        warmups: int = field(default=50, metadata={"help": "Warmup calls per process."})
++        jit_threshold: int = field(
++            default=10, metadata={"help": "Call threshold for each JIT tier."}
++        )
++        iterations: int = field(
++            default=10, metadata={"help": "Measured calls per process."}
++        )
++        timeout: float = field(
++            default=1800.0, metadata={"help": "Timeout per process in seconds."}
++        )
++
++        def __post_init__(self):
++            super().__post_init__()
++            if self.jobs != 1:
++                raise BenchError("Use one worker for peak performance measurements")
++            if self.runs < 1 or self.iterations < 1:
++                raise BenchError("Use positive run and iteration counts")
++            if not 1 <= self.jit_threshold or self.warmups < 3 * self.jit_threshold + 2:
++                raise BenchError(
++                    "Use a positive JIT threshold and at least 3 * threshold + 2 warmup calls"
++                )
++            if self.warmups + self.iterations > 2**31 - 1:
++                raise BenchError("The total call count must fit in an R integer")
++            if not 0 < self.timeout < float("inf"):
++                raise BenchError("Use a finite positive timeout")
++
++    class FirCompileTime(Metric):
++        def __init__(self):
++            super().__init__("fir_compile_ms", unit="ms", direction="lower better")
++
++        def process(self, data):
++            requests = [
++                {"kind": kind, "ms": int(ns) / 1_000_000}
++                for kind, ns in re.findall(
++                    r"\bRCS_COMPILE (closure|version) (\d+)[ \t]*$",
++                    data.stderr or "",
++                    re.MULTILINE,
++                )
++            ]
++            if requests:
++                yield self.get_sample(
++                    sum(request["ms"] for request in requests),
++                    extra={"requests": requests},
++                )
++
++    def suites(params):
++        if params.rbench_root is None:
++            raise BenchError(
++                "Pass --rbench-root with the r-benchmarks checkout", exit_code=2
++            )
++        checkout = params.rbench_root.expanduser().resolve()
++        if not (checkout / "rbench.py").is_file():
++            raise BenchError(f"No rbench.py in {checkout}", exit_code=2)
++
++        sys.dont_write_bytecode = True
++        sys.path.insert(0, str(checkout))
++        import rbench as rb
++
++        env = {
++            key: os.environ[key]
++            for key in (
++                "PATH",
++                "HOME",
++                "SHELL",
++                "USER",
++                "TMPDIR",
++                "LD_LIBRARY_PATH",
++                "TZ",
++            )
++            if key in os.environ
++        }
++        env.update(rb.DEFAULT_ENV)
++        env["RCS_RBENCH_HARNESS"] = str(rb.BENCHMARKS_FOLDER / "harness.R")
++        for key in ("R_LIBS", "R_LIBS_USER", "R_LIBS_SITE"):
++            env[key] = " "
++
++        def command(ctx):
++            p = ctx.params
++            corpus = (p.benchmarks or rb.BENCHMARKS_FOLDER).expanduser().absolute()
++            return [
++                sys.executable,
++                str(SCRIPT),
++                "--worker",
++                scratch,
++                str(corpus),
++                str(Path(ctx.suite) / f"{ctx.benchmark}.R"),
++                str(ctx.data.arg),
++                str(p.R.expanduser().absolute()),
++                p.java,
++                p.cc,
++                str(p.jit_threshold),
++                str(p.warmups),
++                str(p.iterations),
++                str(p.timeout),
++            ]
++
++        return (
++            rb.ALL_SUITES.with_cwd(ROOT, override=True)
++            .with_env(env, override=True)
++            .with_shuffle(rb.SHUFFLE_SEED)
++            .with_command(command)
++            .with_controller(lambda ctx: rb.InProcessWarmup(ctx.params.warmups))
++            .with_success(rb.RbenchHarnessSuccess())
++            .with_metric(rb.RbenchHarnessMetric(), Time(), FirCompileTime()),
++        )
++
++    try:
++        with tempfile.TemporaryDirectory(prefix="rcs-rbench-") as scratch:
++            app = (
++                bench_app(params=Params, probe=SystemProbe())
++                .generator(suites)
++                .with_matrix(
++                    run=lambda ctx: range(ctx.params.runs),
++                    implementation=["fir"],
++                )
++                .with_label(lambda b: f"run{b.variant['run']}")
++                .with_runs(1)
++                .with_timeout(lambda ctx: ctx.params.timeout + 10)
++            )
++            report = app.run_cli()
++        if interrupted():
++            return 130
++        summarize(report)
++        return int(bool(report.failures))
++    except BenchError as error:
++        print(error, file=sys.stderr)
++        return error.exit_code
++    except KeyboardInterrupt:
++        return 130
++
++
++if __name__ == "__main__":
++    if sys.argv[1:2] == ["--worker"]:
++        raise SystemExit(worker(sys.argv[2:]))
++    raise SystemExit(main())
+diff --git a/client/rcp/rcp/src/compile.c b/client/rcp/rcp/src/compile.c
+index 3f58d131c..a16689e75 100644
+--- a/client/rcp/rcp/src/compile.c
++++ b/client/rcp/rcp/src/compile.c
+@@ -2902,7 +2902,8 @@ static SEXP copy_patch_bc(SEXP bcode, int recursive, CompilationStats *stats,
+ 						  SEXP formals, int is_closure, SEXP escape_ext)
+ {
+ 	SEXP bcode_code = BCODE_CODE(bcode);
+-	SEXP bcode_consts = BCODE_CONSTS(bcode);
++	// The interpreter and the compile server use the original bytecode.
++	SEXP bcode_consts = PROTECT(Rf_shallow_duplicate(BCODE_CONSTS(bcode)));
+ 
+ 	SEXP code = PROTECT(R_bcDecode(bcode_code));
+ 
+@@ -2960,15 +2961,16 @@ static SEXP copy_patch_bc(SEXP bcode, int recursive, CompilationStats *stats,
+ 				if (TYPEOF(body) == BCODESXP)
+ 				{
+ 					DEBUG_PRINT("**********\nCompiling closure\n");
+-					// constpool[opargs[0]] = Rf_duplicate(constpool[opargs[0]]); //
+-					// Should not be needed, constpool is ours
+ 					closure_counter++;
+ 					char closure_name_buf[256];
+ 					const char *base_name = name ? name : "closure";
+ 					snprintf(closure_name_buf, sizeof(closure_name_buf), "%s_clo_%d",
+ 							 base_name, closure_counter);
+-					SEXP res = copy_patch_bc(body, recursive, stats, closure_name_buf, coverage_registry, inner_hooks, closure_formals, 1, R_NilValue);
+-					SET_VECTOR_ELT(fb, 1, res);
++					SEXP patched = PROTECT(Rf_shallow_duplicate(fb));
++					SEXP res = PROTECT(copy_patch_bc(body, recursive, stats, closure_name_buf, coverage_registry, inner_hooks, closure_formals, 1, R_NilValue));
++					SET_VECTOR_ELT(patched, 1, res);
++					SET_VECTOR_ELT(bcode_consts, opargs[0], patched);
++					UNPROTECT(2);
+ 				}
+ 				else if (TYPEOF(body) == EXTPTRSXP && RSH_IS_CLOSURE_BODY(body))
+ 				{
+@@ -3013,8 +3015,6 @@ static SEXP copy_patch_bc(SEXP bcode, int recursive, CompilationStats *stats,
+ 						case BCODESXP:
+ 						{
+ 							DEBUG_PRINT("**********\nCompiling promise\n");
+-							// constpool[opargs[0]] = Rf_duplicate(constpool[opargs[0]]);
+-							// Should not be needed, constpool is ours
+ 							closure_counter++;
+ 							char closure_name_buf[256];
+ 							const char *base_name = name ? name : "promise";
+@@ -3208,7 +3208,7 @@ static SEXP copy_patch_bc(SEXP bcode, int recursive, CompilationStats *stats,
+ 		UNPROTECT(1);
+ 	}
+ 
+-	UNPROTECT(1);
++	UNPROTECT(2);
+ 	return ptr;
+ }
+ 
+diff --git a/client/rcp/rcp/tests/recording/basic.R b/client/rcp/rcp/tests/recording/basic.R
+index 75c7940eb..5f25dd6c8 100644
+--- a/client/rcp/rcp/tests/recording/basic.R
++++ b/client/rcp/rcp/tests/recording/basic.R
+@@ -1,6 +1,17 @@
+ options(rcp.cmpfun.type_recording = TRUE)
+ library(rcp)
+ 
++bytecode <- compiler::cmpfun(function(x) {
++  nested <- function(y) y
++  nested(x + 1L)
++})
++original <- serialize(bytecode, NULL)
++candidate <- bytecode
++attr(candidate, "test_copy") <- TRUE
++compiled <- rcp::rcp_cmpfun(candidate)
++stopifnot(identical(serialize(bytecode, NULL), original))
++stopifnot(identical(compiled(4L), 5L), identical(bytecode(4L), 5L))
++
+ # Type recording splits recorded program points into three per-opcode groups.
+ # rcp_export_recording() returns a named list:
+ #   branch   (brifnot) : bcids, taken, not_taken
+diff --git a/client/rsh/R/rsh.R b/client/rsh/R/rsh.R
+index 0ab2853ed..9039e717f 100644
+--- a/client/rsh/R/rsh.R
++++ b/client/rsh/R/rsh.R
+@@ -219,3 +219,9 @@ rsh_fir_connect <- function(address="0.0.0.0", port=8980L, deterministic=FALSE,
+ rsh_fir_drain <- function() {
+   invisible(.Call(C_fir_drain))
+ }
++
++rsh_fir_status <- function() {
++  status <- .Call(C_fir_status)
++  names(status) <- c("submitted", "processed", "failed", "outstanding", "baseline_compiles")
++  status
++}
+diff --git a/client/rsh/src/fir2c/runtime.c b/client/rsh/src/fir2c/runtime.c
+index 6dc71e294..f62016805 100644
+--- a/client/rsh/src/fir2c/runtime.c
++++ b/client/rsh/src/fir2c/runtime.c
+@@ -2125,6 +2125,12 @@ static SEXP Fir_copy_bytecode_const(SEXP value) {
+   }
+ }
+ 
++static uint64_t baseline_compile_count = 0;
++
++uint64_t Fir_bc_baseline_compile_count(void) {
++  return baseline_compile_count;
++}
++
+ SEXP Fir_bc_baseline_code(SEXP pool) {
+   SEXP code = Fir_const(pool, FIR_BC_BASELINE_JIT);
+   if (code != R_NilValue) {
+@@ -2147,6 +2153,7 @@ SEXP Fir_bc_baseline_code(SEXP pool) {
+     // restore the option instead of setting it once, so we don't change how anything else in the
+     // session gets compiled.
+     SEXP old_recording = PROTECT(Fir_set_rcp_recording(Rf_ScalarLogical(TRUE)));
++    baseline_compile_count++;
+     SEXP compiled = cmpfun(closure, R_NilValue);
+     PROTECT(compiled);
+     Fir_set_rcp_recording(old_recording);
+diff --git a/client/rsh/src/fir2c/runtime.h b/client/rsh/src/fir2c/runtime.h
+index 83d5fe041..231ae79a3 100644
+--- a/client/rsh/src/fir2c/runtime.h
++++ b/client/rsh/src/fir2c/runtime.h
+@@ -6,6 +6,7 @@
+ #include "../common2c/rsh_utils.h"
+ #include <stdarg.h>
+ #include <stdbool.h>
++#include <stdint.h>
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -291,6 +292,7 @@ enum {
+ /// JIT (rcp) with feedback recording if rcp is available, the bytecode itself otherwise. Compiled
+ /// on the first call and cached in the pool. The pool's bytecode stays unchanged.
+ SEXP Fir_bc_baseline_code(SEXP pool);
++uint64_t Fir_bc_baseline_compile_count(void);
+ /// What the copy-and-patch JIT recorded for the code in `pool` (see `Fir_bc_baseline_code`),
+ /// with `calls` as the number of calls: the list `server/doc/bytecode-baseline-feedback.md`
+ /// describes. `R_NilValue` if rcp isn't available or the code wasn't compiled yet.
+diff --git a/client/rsh/src/fir_stubs.cpp b/client/rsh/src/fir_stubs.cpp
+index e73d30949..b8adcc4a8 100644
+--- a/client/rsh/src/fir_stubs.cpp
++++ b/client/rsh/src/fir_stubs.cpp
+@@ -10,6 +10,8 @@ extern RCNTXT *R_GlobalContext;
+ }
+ 
+ #include <condition_variable>
++#include <cstddef>
++#include <cstdint>
+ #include <deque>
+ #include <grpcpp/channel.h>
+ #include <grpcpp/client_context.h>
+@@ -74,6 +76,13 @@ struct Answer {
+   protocol::FirClosureResponse closure_response;
+ };
+ 
++struct FirStatus {
++  uint64_t submitted;
++  uint64_t processed;
++  uint64_t failed;
++  std::size_t outstanding;
++};
++
+ using InitFun = SEXP (*)(SEXP pool);
+ 
+ // Run `body`, and return the message of the R error it raises, if any (a warning raises one under
+@@ -126,6 +135,9 @@ class FirStubClient {
+   std::mutex mutex;
+   std::condition_variable changed;
+   uint64_t next_ticket = 1;
++  // Only the R thread processes replies and reads these counters.
++  uint64_t replies_processed = 0;
++  uint64_t replies_failed = 0;
+   // Not sent yet.
+   std::deque<Request> requests;
+   // Whether the worker is waiting for the server.
+@@ -336,7 +348,9 @@ public:
+         lock.unlock();
+         warning = load(arrived.key(), arrived.mapped());
+       }
++      replies_processed++;
+       if (!warning.empty()) {
++        replies_failed++;
+         Rf_warning("%s", warning.c_str());
+       }
+       lock.lock();
+@@ -349,6 +363,11 @@ public:
+     changed.wait(lock, [&] { return requests.empty() && !waiting; });
+   }
+ 
++  FirStatus status() {
++    std::lock_guard<std::mutex> lock(mutex);
++    return {next_ticket - 1, replies_processed, replies_failed, requests.size() + waiting};
++  }
++
+   // Forget every stub and closure request. For when the modules the stubs are in are about to be
+   // unloaded: what's still on its way for them is dropped instead of being loaded for whatever
+   // replaces them. The closures ask again.
+@@ -591,4 +610,15 @@ SEXP fir_drain() {
+   return R_NilValue;
+ }
+ 
++SEXP fir_status() {
++  const auto status = FIR_STUB_CLIENT == nullptr ? FirStatus{} : FIR_STUB_CLIENT->status();
++  SEXP out = Rf_allocVector(REALSXP, 5);
++  REAL(out)[0] = static_cast<double>(status.submitted);
++  REAL(out)[1] = static_cast<double>(status.processed);
++  REAL(out)[2] = static_cast<double>(status.failed);
++  REAL(out)[3] = static_cast<double>(status.outstanding);
++  REAL(out)[4] = static_cast<double>(Fir_bc_baseline_compile_count());
++  return out;
++}
++
+ } // namespace rsh
+diff --git a/client/rsh/src/fir_stubs.hpp b/client/rsh/src/fir_stubs.hpp
+index 6d7ece5cd..b2d1fdc58 100644
+--- a/client/rsh/src/fir_stubs.hpp
++++ b/client/rsh/src/fir_stubs.hpp
+@@ -18,6 +18,9 @@ SEXP fir_connect(SEXP address, SEXP port, SEXP deterministic, SEXP threshold);
+ // a stub loads what has arrived the next time it's called.
+ SEXP fir_drain();
+ 
++// Get the counts of submitted, processed, failed, and outstanding FIŘ requests.
++SEXP fir_status();
++
+ // Set the JIT threshold N (`Fir_jit_threshold`).
+ SEXP set_jit_threshold(SEXP threshold);
+ 
+diff --git a/client/rsh/src/init.cpp b/client/rsh/src/init.cpp
+index 6579b2edb..091b67ab3 100644
+--- a/client/rsh/src/init.cpp
++++ b/client/rsh/src/init.cpp
+@@ -19,6 +19,7 @@ static const R_CallMethodDef callMethods[] = {
+     {"clear_cache", (DL_FUNC)&rsh::clear_cache, 0},
+     {"fir_connect", (DL_FUNC)&rsh::fir_connect, 4},
+     {"fir_drain", (DL_FUNC)&rsh::fir_drain, 0},
++    {"fir_status", (DL_FUNC)&rsh::fir_status, 0},
+     {"set_jit_threshold", (DL_FUNC)&rsh::set_jit_threshold, 1},
+     {"rsh_jit_closure", (DL_FUNC)&rsh::rsh_jit_closure, 3},
+     {"rsh_tier", (DL_FUNC)&rsh::rsh_tier, 1},
+diff --git a/repo-map.md b/repo-map.md
+index 7f4c965c2..d29c1a830 100644
+--- a/repo-map.md
++++ b/repo-map.md
+@@ -23,6 +23,13 @@ Paths are from the repository root. Keep this file current when you add, move, o
+ - `out/`, `target/` — Build output (not tracked).
+ - `R/` — Vendored GNU-R (submodule). `RCP=1 ./tools/build-gnur.sh R` builds the RCP variant.
+ 
++## benchmarks
++
++- `benchmarks/README.md` — Instructions for FIŘ JIT benchmarks.
++- `benchmarks/rbench-fir.py` — Driver for FIŘ benchmarks.
++- `benchmarks/fir-profile.R` — FIŘ warmup and verification for the rbench harness.
++- `benchmarks/comparison.json`, `benchmarks/fir.json`, `benchmarks/gnu-r.json`, `benchmarks/manifest.json` — Shootout reports and run settings.
++
+ ## proto
+ 
+ - `proto/messages.proto` — Protocol buffer messages between client and server.
+diff --git a/server/Makefile b/server/Makefile
+index 7ac4b39ec..f250df33d 100644
+--- a/server/Makefile
++++ b/server/Makefile
+@@ -34,3 +34,11 @@ clean:
+ .PHONY: run
+ run:
+ 	R_HOME="$(R_HOME)" $(MVN) compile exec:java
++
++.PHONY: rbench-build
++rbench-build:
++	$(MVN) $(MVN_ARGS) -Dmaven.test.skip=true -DincludeScope=runtime \
++		-Dmdep.outputFile=target/rbench-classpath compile \
++		org.apache.maven.plugins:maven-dependency-plugin:3.11.0:build-classpath
++	$(R) --no-echo --vanilla -f src/test/resources/org/prlprg/session/bootstrap.R \
++		--args target/classes/org/prlprg/session/latest-baseenv.RDS
+diff --git a/server/src/main/java/org/prlprg/server/CompileServer.java b/server/src/main/java/org/prlprg/server/CompileServer.java
+index fbe5cc6f3..dd3da7869 100644
+--- a/server/src/main/java/org/prlprg/server/CompileServer.java
++++ b/server/src/main/java/org/prlprg/server/CompileServer.java
+@@ -3,9 +3,11 @@ package org.prlprg.server;
+ import io.grpc.Server;
+ import io.grpc.ServerBuilder;
+ import io.grpc.health.v1.HealthCheckResponse;
++import io.grpc.netty.shaded.io.grpc.netty.NettyServerBuilder;
+ import io.grpc.protobuf.services.HealthStatusManager;
+ import io.grpc.protobuf.services.ProtoReflectionService;
+ import java.io.IOException;
++import java.net.InetSocketAddress;
+ import java.util.concurrent.TimeUnit;
+ import java.util.logging.LogManager;
+ import java.util.logging.Logger;
+@@ -15,7 +17,7 @@ public class CompileServer {
+ 
+   private final Server server;
+   private final CompileService service;
+-  private HealthStatusManager health;
++  private final HealthStatusManager health;
+ 
+   static {
+     try (var is = CompileServer.class.getResourceAsStream("/logging.properties")) {
+@@ -27,10 +29,14 @@ public class CompileServer {
+ 
+   /// Serve on `port`, or on any free port if it's 0 (see [#port()]).
+   public CompileServer(int port) {
++    this(ServerBuilder.forPort(port));
++  }
++
++  private CompileServer(ServerBuilder<?> builder) {
+     this.health = new HealthStatusManager();
+     this.service = new CompileService();
+     this.server =
+-        ServerBuilder.forPort(port)
++        builder
+             .addService(service)
+             .addService(health.getHealthService())
+             .addService(
+@@ -85,8 +91,21 @@ public class CompileServer {
+   }
+ 
+   public static void main(String[] args) throws Exception {
+-    CompileServer server = new CompileServer(8980);
++    var announcePort = args.length != 0;
++    if (announcePort && (args.length != 2 || !args[0].equals("--port"))) {
++      throw new IllegalArgumentException("Usage: CompileServer [--port PORT]");
++    }
++    var server =
++        announcePort
++            ? new CompileServer(
++                NettyServerBuilder.forAddress(
++                    new InetSocketAddress("127.0.0.1", Integer.parseInt(args[1]))))
++            : new CompileServer(8980);
+     server.start();
++    if (announcePort) {
++      System.out.println("RCS_READY " + server.port());
++      System.out.flush();
++    }
+     server.blockUntilShutdown();
+   }
+ }
+diff --git a/server/src/main/java/org/prlprg/server/CompileService.java b/server/src/main/java/org/prlprg/server/CompileService.java
+index ee204735f..078826f4b 100644
+--- a/server/src/main/java/org/prlprg/server/CompileService.java
++++ b/server/src/main/java/org/prlprg/server/CompileService.java
+@@ -283,6 +283,7 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
+             + request.getModule());
+ 
+     var response = Messages.FirVersionResponse.newBuilder();
++    var started = System.nanoTime();
+     try {
+       var session = entry.session();
+       Fir2CCompiler.StubAnswer answer;
+@@ -319,6 +320,8 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
+                       + msg.substring(0, Math.min(msg.length(), 7000)))
+               .asRuntimeException());
+       return;
++    } finally {
++      logFirCompileTime("version", started);
+     }
+ 
+     responseObserver.onNext(response.build());
+@@ -336,9 +339,15 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
+         "Received request to compile closure "
+             + request.getName()
+             + " to FIR"
+-            + (request.hasRecording() ? " with a recording" : ""));
++            + (request.hasRecording() ? " with a recording" : "")
++            + " ("
++            + request.getClosure().size()
++            + " closure bytes, "
++            + request.getRecording().size()
++            + " recording bytes)");
+ 
+     Messages.FirClosureResponse response;
++    var started = System.nanoTime();
+     try {
+       response = compileFirClosure(request);
+     } catch (Exception e) {
+@@ -354,12 +363,18 @@ class CompileService extends CompileServiceGrpc.CompileServiceImplBase {
+                       + msg.substring(0, Math.min(msg.length(), 7000)))
+               .asRuntimeException());
+       return;
++    } finally {
++      logFirCompileTime("closure", started);
+     }
+ 
+     responseObserver.onNext(response);
+     responseObserver.onCompleted();
+   }
+ 
++  private static void logFirCompileTime(String kind, long started) {
++    logger.info("RCS_COMPILE " + kind + " " + (System.nanoTime() - started));
++  }
++
+   /// Compile `code` into an object file, and return its contents. The files are temporary.
+   ///
+   /// @param versionStats Whether to compile with `-DFIR_VERSION_STATS` (see [FirModules.Entry]).
+diff --git a/server/src/test/java/org/prlprg/server/JitTieringTest.java b/server/src/test/java/org/prlprg/server/JitTieringTest.java
+index 9dba0b1a6..179b7f853 100644
+--- a/server/src/test/java/org/prlprg/server/JitTieringTest.java
++++ b/server/src/test/java/org/prlprg/server/JitTieringTest.java
+@@ -61,10 +61,15 @@ class JitTieringTest {
+       for (i in seq_len(threshold) + threshold) ok <- identical(f(i), i + 1) && ok
+       report("f_results_baseline", ok)
+       report("f_tier_2n", rsh::rsh_jit_tier(f))
++      rsh::rsh_fir_drain()
++      report("f_drained", identical(rsh:::rsh_fir_status()[1:4],
++        c(submitted = 1, processed = 0, failed = 0, outstanding = 0)))
+ 
+       report("f_eager", f(41))
+       report("f_tier_optimized", rsh::rsh_jit_tier(f))
+       report("f_compiled", rsh::is_compiled(f))
++      report("f_answer_processed", identical(rsh:::rsh_fir_status()[1:4],
++        c(submitted = 1, processed = 1, failed = 0, outstanding = 0)))
+       y <- 41
+       report("f_promise", f(y))
+       report("f_integer", identical(f(1L), 1L + 1))
+@@ -216,10 +221,12 @@ class JitTieringTest {
+       assertEquals("\"baseline\"", reports.get("f_tier_n"), msg);
+       assertEquals("TRUE", reports.get("f_results_baseline"), msg);
+       assertEquals("\"baseline\"", reports.get("f_tier_2n"), msg);
++      assertEquals("TRUE", reports.get("f_drained"), msg);
+ 
+       assertEquals("42", reports.get("f_eager"), msg);
+       assertEquals("\"optimized\"", reports.get("f_tier_optimized"), msg);
+       assertEquals("TRUE", reports.get("f_compiled"), msg);
++      assertEquals("TRUE", reports.get("f_answer_processed"), msg);
+       assertEquals("42", reports.get("f_promise"), msg);
+       assertEquals("TRUE", reports.get("f_integer"), msg);
+       assertEquals("TRUE", reports.get("f_vector"), msg);
+diff --git a/server/src/test/resources/org/prlprg/session/bootstrap.R b/server/src/test/resources/org/prlprg/session/bootstrap.R
+index 05edb912c..f9420357e 100644
+--- a/server/src/test/resources/org/prlprg/session/bootstrap.R
++++ b/server/src/test/resources/org/prlprg/session/bootstrap.R
+@@ -1,20 +1,26 @@
++output <- commandArgs(trailingOnly = TRUE)
++if (length(output) > 1L) stop("Pass one path for the base environment file", call. = FALSE)
++
+ basevars <- ls("package:base", all.names = TRUE)
+ types <- sapply(basevars, \(x) typeof(get(x)))
+ 
+ specials <- basevars[types == "special"]
+-cat("saving ", length(specials), " specials\n")
+-saveRDS(specials, "specials.RDS", version = 2)
+-
+ builtins <- basevars[types == "builtin"]
+-cat("saving ", length(builtins), " builtins\n")
+-saveRDS(builtins, "builtins.RDS", version = 2)
++if (length(output) == 0L) {
++  cat("saving ", length(specials), " specials\n")
++  saveRDS(specials, "specials.RDS", version = 2)
++  cat("saving ", length(builtins), " builtins\n")
++  saveRDS(builtins, "builtins.RDS", version = 2)
++}
+ 
+ builtin_internals <- unique(c(builtins(), builtins(internal = TRUE)))
+ builtin_internals_black_list <- c("kronecker", ".dynLibs", "body<-")
+ builtin_internals <- setdiff(builtin_internals, builtin_internals_black_list)
+-simple_builtin_internals <- builtin_internals[sapply(builtin_internals, \(x) .Internal(is.builtin.internal(as.name(x))))]
+-cat("saving ", length(simple_builtin_internals), " builtin internals\n")
+-saveRDS(simple_builtin_internals, "builtins-internal.RDS", version = 2)
++if (length(output) == 0L) {
++  simple_builtin_internals <- builtin_internals[sapply(builtin_internals, \(x) .Internal(is.builtin.internal(as.name(x))))]
++  cat("saving ", length(simple_builtin_internals), " builtin internals\n")
++  saveRDS(simple_builtin_internals, "builtins-internal.RDS", version = 2)
++}
+ 
+ base_env_funs <- basevars[sapply(basevars, \(x) is.function(get(x)))]
+ base_env_funs <- setdiff(base_env_funs, builtin_internals_black_list)
+@@ -41,6 +47,11 @@ for (x in setdiff(basevars, session_state)) {
+   }
+ }
+ 
++if (length(output) == 1L) {
++  saveRDS(latest_base_env, output[[1L]], version = 2)
++  quit(save = "no")
++}
++
+ cat("saving ", length(basevars), " base variables\n")
+ saveRDS(basevars, "basevars.RDS", version = 2)
+ 

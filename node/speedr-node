@@ -104,7 +104,10 @@ impl_source() {  # IMPL REF -> label IMPL-<commit>; the commit's source, with it
     if [ ! -s "$work/src/$label.tar.gz" ]; then
         git -C "$t/src" -c advice.detachedHead=false checkout -q "$commit"
         git -C "$t/src" submodule -q update --init --recursive --depth 1
-        [ "$impl_fetch" = 0 ] || (cd "$t/src" && "$repo/impls/$impl/fetch.sh" "$(tarball "$impl_base")")
+        # in its image, with network, as everything else it runs
+        [ "$impl_fetch" = 0 ] || docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            --cpuset-cpus "$housekeeping_cpus" -v "$repo:$repo:ro" -v "$work/src:$work/src:ro" -v "$t:$t" \
+            -w "$t/src" "$(impl_image "$impl")" "$repo/impls/$impl/fetch.sh" "$(tarball "$impl_base")"
         {
             echo "impl=$impl"; echo "base=$impl_base"; echo "repo=$impl_repo"; echo "ref=$ref"
             echo "commit=$commit"; echo "commit_date=$(git -C "$t/src" log -1 --format=%cI "$commit")"
@@ -166,10 +169,11 @@ extra_pkg_file() {  # LABEL -> the extra package's tarball current on CRAN at th
 
 flags_env() { "$repo/.venv/bin/speedr" build-env "$(source_version "$1")"; }
 
-image_of() {  # LABEL -> the image it builds and runs in
-    local impl; impl=$(impl_of "$1")
-    if [ "$impl" != gnur ] && [ -f "$repo/impls/$impl/Dockerfile" ]; then echo "speedr-$impl"; else echo "$image"; fi
+impl_image() {  # IMPL -> the image it fetches, builds and runs in
+    if [ "$1" != gnur ] && [ -f "$repo/impls/$1/Dockerfile" ]; then echo "speedr-$1"; else echo "$image"; fi
 }
+
+image_of() { impl_image "$(impl_of "$1")"; }   # LABEL -> the image it builds and runs in
 
 layouts_of() {  # LABEL -> the code layouts it is installed at (0 alone: R as built)
     local impl; impl=$(impl_of "$1")
@@ -188,7 +192,8 @@ build_id() {  # LABEL -> id, from speedr.ids (source, settings, package, image; 
         source=$(sha256sum "$work/src/R-$1.tar.gz" | cut -d' ' -f1)
     else
         source=$(sed -n 's/^commit=//p' "$work/src/$1.env")
-        recipe=$(cat "$repo/impls/$impl"/*.sh "$repo/build/build-impl.sh" "$repo/build/layouts.sh" | sha256sum | cut -c1-16)
+        recipe=$(shopt -s nullglob; cat "$repo/impls/$impl"/*.sh "$repo/impls/$impl"/*.patch \
+                     "$repo/build/build-impl.sh" "$repo/build/layouts.sh" | sha256sum | cut -c1-16)
     fi
     toolchain=$(docker image inspect --format '{{.Id}}' "$(image_of "$1")")
     flags_env "$1" | "$repo/.venv/bin/python" -c '
@@ -224,18 +229,28 @@ name=""
 trap '[ -n "$name" ] && docker kill "$name" >/dev/null 2>&1; exit 143' TERM INT
 
 bench() {  # NAME timing|profile R ARGS... -> drivers/<pass>.py in its image, on the bench CPU
-    # (timing: $bench_image, the image of the implementation measured)
-    name=speedr-$1-$(date +%s)-$$; local pass=$2 r=$3 img=${bench_image:-$image}; shift 3
+    # (timing: $bench_image, the image of the implementation measured, and
+    # $bench_impl: its environment, and its helpers on the housekeeping CPUs)
+    name=speedr-$1-$(date +%s)-$$; local pass=$2 r=$3 img=${bench_image:-$image} cpus=$bench_cpus
+    local pin=() env=(); shift 3
+    if [ "$pass" = timing ] && [ -n "${bench_impl:-}" ]; then
+        eval "$(impl_settings "$bench_impl")"
+        for e in $impl_env; do env+=(-e "$e"); done
+        if [ "$impl_helpers" = 1 ]; then   # R and the driver stay on the bench CPU alone
+            cpus=$bench_cpus,$housekeeping_cpus pin=(taskset -c "$bench_cpus")
+            env+=(-e "SPEEDR_HELPER_CPUS=$housekeeping_cpus")
+        fi
+    fi
     [ "$pass" = timing ] || img=$profile_image
     # setup() caches inputs in the benchmarks' data/ folders, some per R
     # version (Matrix objects): start every pass without them
     find "$repo/.venv" -path '*/rbench/benchmarks/*/data' -prune -exec rm -rf {} +
     # seccomp=unconfined: docker's default profile refuses the personality
     # call `setarch -R` makes to switch ASLR off for R
-    docker run --rm --name "$name" --user "$(id -u):$(id -g)" -e HOME=/tmp --network none \
-        --cpuset-cpus "$bench_cpus" --cpuset-mems 0 --security-opt seccomp=unconfined \
+    docker run --rm --name "$name" --user "$(id -u):$(id -g)" -e HOME=/tmp "${env[@]}" --network none \
+        --cpuset-cpus "$cpus" --cpuset-mems 0 --security-opt seccomp=unconfined \
         -v "$repo:$repo" -v "$work:$work" -w "$repo" "$img" \
-        .venv/bin/python "drivers/$pass.py" --R "$r" --no-progress "$@" &
+        "${pin[@]}" .venv/bin/python "drivers/$pass.py" --R "$r" --no-progress "$@" &
     local rc=0; wait $! || rc=$?   # in the background, so the trap runs as soon as the signal arrives
     return $rc
 }
@@ -367,6 +382,7 @@ run)
     # An implementation without layouts runs its every pass as built; one with
     # a profile.R has it switch it on.
     impl=$(impl_of "$l"); bench_image=$(image_of "$l"); built=$(layouts_of "$l")
+    [ "$impl" = gnur ] || bench_impl=$impl
     switch=(); [ ! -f "$repo/impls/$impl/profile.R" ] || switch=(--profile "$repo/impls/$impl/profile.R")
     rc=0; k=0
     for pad in $layouts; do
