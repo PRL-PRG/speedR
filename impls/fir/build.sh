@@ -59,6 +59,8 @@ cp -r target/classes "$fir/server/classes"
 cp -r target/dependency "$fir/server/lib"
 (cd "$src/client/rsh" && find src -type f ! -name '*.o' ! -name '*.so' ! -name '*.d' -exec cp --parents {} "$fir/client/rsh/" \;)
 ln -s .. "$fir/R"
+# and the JDK it runs on (R runs with bench's environment, without the image's PATH)
+mkdir -p "$fir/bin"; ln -s "$(command -v java)" "$fir/bin/java"
 test -f "$fir/R/include/Rinternals.h"
 
 # FIŘ tiers a function up to optimised code, as profile.R has it do

@@ -38,7 +38,7 @@ local({
     server_log <<- tempfile("fir-server-", fileext = ".log")
     classpath <- paste(file.path(root, "server", c("classes", "lib/*")), collapse = ":")
     script <- sprintf(paste(
-      "cd %s && CC=gcc-14 R_BIN=%s java -Djava.io.tmpdir=%s -cp %s org.prlprg.server.CompileServer --port 0 > %s 2>&1 &",
+      "cd %s && CC=gcc-14 R_BIN=%s bin/java -Djava.io.tmpdir=%s -cp %s org.prlprg.server.CompileServer --port 0 > %s 2>&1 &",
       "j=$!; while kill -0 %d 2>/dev/null && kill -0 $j 2>/dev/null; do sleep 1; done; kill $j 2>/dev/null"),
       shQuote(root), shQuote(file.path(R.home(), "bin", "R")), shQuote(tempdir()), shQuote(classpath),
       shQuote(server_log), Sys.getpid())
