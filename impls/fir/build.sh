@@ -7,9 +7,18 @@
 # R_HOME/fir with what the server reads at run time (rsh's C sources and R's
 # headers, which its generated C includes); then a test of FIŘ tiering a
 # function up, and the code layouts.
+#
+# Everything is built with GCC 14 (Ubuntu's 14.3), as FIŘ's README builds it,
+# in place of GCC 16 under the same names and with its base release's
+# settings: with R compiled by GCC 16, R crashes as soon as FIŘ's first
+# compile request goes out, even with rcp and rsh compiled by GCC 14
+# (r-compile-server 18c1b5d43, 2026-12-04). So FIŘ's R differs from its base
+# by its compiler too.
 set -euo pipefail
 src=$1 prefix=$2 package=$3
 here=$(cd "$(dirname "$0")" && pwd)
+export PATH=/opt/gcc14/bin:$PATH
+gcc --version | grep -q '^gcc.* 14\.' || { echo "fir: gcc is not GCC 14" >&2; exit 1; }
 
 cd "$src/R"
 # a git checkout rather than a release tarball: what R's build expects of one
@@ -26,15 +35,9 @@ cat configure.log
 make -j3
 make install
 home=$("$prefix/bin/R" RHOME)
-# rsh and rcp's tools are C++ from GCC 16 and need its libstdc++, in
-# /usr/local/lib64, which R's etc/ldpaths would put behind Ubuntu's older one,
-# for building them and for loading rsh
-sed -i 's#^: ${R_LD_LIBRARY_PATH=#&/usr/local/lib64:#' "$home/etc/ldpaths"
-grep -q '^: ${R_LD_LIBRARY_PATH=/usr/local/lib64:' "$home/etc/ldpaths"
 "$prefix/bin/R" CMD INSTALL "$package"
-# rcp's helper library is linked into rcp.so, but nothing asks for -fPIC:
-# Ubuntu's GCC makes position-independent code by default, upstream GCC does
-# not. So it is built first, with -fPIC added to its flags.
+# rcp's helper library is linked into rcp.so, but nothing asks for -fPIC (as
+# for rcp; Ubuntu's GCC makes position-independent code by default anyway)
 CFLAGS=-fPIC R_HOME=$home make -C "$src/client/rcp/rcp/src/shared"
 make -C "$src/client/rcp/rcp" install R_HOME="$home"
 

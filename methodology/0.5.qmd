@@ -89,7 +89,12 @@ compiles them through the FIŘ intermediate representation to C.
   then the rcp package is installed into it. FIŘ is built the same way, then
   its rsh package and compile server (Java, Eclipse Temurin 26), at the commit
   with the repository's benchmarking support on top (its commit 4ed03bb, or
-  that commit ported to main where it does not apply).
+  that commit ported to main where it does not apply). One exception: FIŘ is
+  compiled with **GCC 14** (Ubuntu's 14.3, as FIŘ's own instructions build
+  it), with its base release's settings otherwise. With its R compiled by GCC
+  16, R crashes as soon as FIŘ compiles its first function. FIŘ's comparison
+  with GNU R 4.5.2 therefore includes the difference between the two
+  compilers.
 - It runs the **same harness, run design and statistics** as GNU R, on the same
   machines. What switches it on goes in a file the harness sources before the
   benchmark. For rcp, after `setup()` and before the first iteration, every
