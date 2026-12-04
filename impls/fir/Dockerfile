@@ -7,7 +7,7 @@
 # Eclipse Temurin's, pinned. A layer of its own: the toolchain image, and with
 # it every GNU R build id, stays as it is.
 FROM speedr-toolchain
-RUN apt-get update \
+RUN apt-get -o Acquire::Retries=10 -o APT::Update::Error-Mode=any update \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
         binutils-dev git pkg-config llvm-17-dev \
         libgrpc++-dev protobuf-compiler protobuf-compiler-grpc libprotobuf-dev libabsl-dev libxxhash-dev \
