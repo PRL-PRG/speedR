@@ -70,10 +70,13 @@ repetition and process management belong to the shared harness, driven by the
 ## Other implementations {#implementations}
 
 speedR measures other implementations of R next to GNU R, each against the
-GNU R release it is built on. One is measured so far: **rcp**, a
+GNU R release it is built on. Two are measured so far, both from
+[r-compile-server](https://github.com/PRL-PRG/r-compile-server): **rcp**, a
 copy-and-patch JIT compiler (*Copy-and-Patch Just-in-Time Compiler for R*,
-VMIL 2025): an R package on a patched GNU R 4.5.2, both in
-[r-compile-server](https://github.com/PRL-PRG/r-compile-server).
+VMIL 2025), an R package on a patched GNU R 4.5.2; and **FIŘ**, an
+optimising JIT on the same patched R, whose client (the rsh package) tiers R
+code up from rcp's baseline and sends hot closures to a compile server, which
+compiles them through the FIŘ intermediate representation to C.
 
 - An implementation is measured at **commits** of its repository: any commit
   on request, and its main branch every night it moved. A commit is
@@ -83,7 +86,10 @@ VMIL 2025): an R package on a patched GNU R 4.5.2, both in
   release's source tarball), the same extra package, and, where it is a GNU R
   build tree as rcp's is, the same four code layouts. rcp's patched R is
   configured with R's defaults plus `-DRCP`, the variant the rcp package needs,
-  then the rcp package is installed into it.
+  then the rcp package is installed into it. FIŘ is built the same way, then
+  its rsh package and compile server (Java, Eclipse Temurin 26), at the commit
+  with the repository's benchmarking support on top (its commit 4ed03bb, or
+  that commit ported to main where it does not apply).
 - It runs the **same harness, run design and statistics** as GNU R, on the same
   machines. What switches it on goes in a file the harness sources before the
   benchmark. For rcp, after `setup()` and before the first iteration, every
@@ -92,6 +98,17 @@ VMIL 2025): an R package on a patched GNU R 4.5.2, both in
   a compiled function are compiled with it). Package code runs as installed, and
   rcp's JIT is not used. Compiling is outside the measured iterations, as GNU
   R's byte-compiling is, which happens in the warm-up.
+- For FIŘ, the file is FIŘ's own benchmark profile, run as FIŘ's own driver
+  runs it. R starts with GNU R's JIT off and set to compile every closure
+  (`R_ENABLE_JIT=0`, `R_JIT_STRATEGY=3`). After `setup()`, a compile server
+  starts beside R, on the node's housekeeping CPUs (R keeps the benchmark CPU
+  alone), and tiering is switched on: GNU R's JIT at level 2, FIŘ's at 10
+  calls per tier. `execute()` then runs **50 times** before the measured
+  iterations, each after a forced garbage collection, as FIŘ's driver warms
+  up. FIŘ must have **settled** by then, its last 11 calls without any
+  compilation request, the benchmark's `execute()` optimised, or the benchmark
+  fails. GNU R's JIT is then switched off, and the iterations run as for every
+  implementation. Any compilation during them fails the benchmark.
 - A benchmark it cannot run, or of which it cannot compile a function, is
   recorded as failing for that commit, never measured as plain R.
 - Speedups compare a commit with the **GNU R release it is built on**, measured

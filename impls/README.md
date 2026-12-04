@@ -19,8 +19,9 @@ Make `impls/<name>/` (lowercase letters and digits) with:
 |---|---|
 | `impl.toml` | what it is (below) |
 | `build.sh` | `build.sh SRC PREFIX PACKAGE`: builds the source tree `SRC` and installs it so that `PREFIX/bin/R` runs it, with the suite's extra package (`PACKAGE`, a tarball) installed. Runs in the image with **no network**, on the housekeeping CPUs. The compilers and settings of its base GNU R release are in the environment (`speedr build-env <base>`). If it is a GNU R build tree, it ends with `build/layouts.sh PREFIX`, run in that tree. |
-| `fetch.sh` | optional, `fetch.sh BASE_TARBALL`: runs in a fresh checkout, with its submodules, while there is network. Whatever else the build needs goes in here, for example R's recommended packages, taken from the base release's tarball. |
+| `fetch.sh` | optional, `fetch.sh BASE_TARBALL`: runs in a fresh checkout, with its submodules, in the image, while there is network. Whatever else the build needs goes in here, for example R's recommended packages, taken from the base release's tarball. |
 | `Dockerfile` | optional: the image to build and run in, `FROM speedr-toolchain` plus what it needs. Pin nothing that changes GNU R's builds. |
+| `*.patch` | optional: patches its `fetch.sh` applies (FIŘ's are an example). They are part of the build id. |
 | `profile.R` | optional: sourced by the harness before each benchmark. Its `rbench_prepare()`, if it defines one, runs after `setup()` and before the first iteration. This is where the implementation is switched on, for example by compiling `execute()`. Make it fail rather than let a benchmark run as plain R. |
 
 ```toml
@@ -33,6 +34,9 @@ repo = "https://github.com/PRL-PRG/r-compile-server"
 base = "4.5.2"                   # the GNU R release it is built on: what it is compared with
 track = "main"                   # optional: measured every night the branch moved
 layouts = true                   # its R relinks at the code layouts, as GNU R does
+helpers = false                  # true: profile.R starts processes beside R (FIŘ's compile
+                                 # server); they get the housekeeping CPUs, $SPEEDR_HELPER_CPUS
+env = {}                         # the environment its R runs with, e.g. { R_ENABLE_JIT = "0" }
 ```
 
 `rcp/` is a complete example. Then:
