@@ -232,13 +232,13 @@ bench() {  # NAME timing|profile R ARGS... -> drivers/<pass>.py in its image, on
     # (timing: $bench_image, the image of the implementation measured, and
     # $bench_impl: its environment, and its helpers on the housekeeping CPUs)
     name=speedr-$1-$(date +%s)-$$; local pass=$2 r=$3 img=${bench_image:-$image} cpus=$bench_cpus
-    local pin=() env=(); shift 3
+    local pin=() env=""; shift 3
     if [ "$pass" = timing ] && [ -n "${bench_impl:-}" ]; then
         eval "$(impl_settings "$bench_impl")"
-        for e in $impl_env; do env+=(-e "$e"); done
+        env=$impl_env
         if [ "$impl_helpers" = 1 ]; then   # R and the driver stay on the bench CPU alone
             cpus=$bench_cpus,$housekeeping_cpus pin=(taskset -c "$bench_cpus")
-            env+=(-e "SPEEDR_HELPER_CPUS=$housekeeping_cpus")
+            env="$env SPEEDR_HELPER_CPUS=$housekeeping_cpus"
         fi
     fi
     [ "$pass" = timing ] || img=$profile_image
@@ -247,10 +247,10 @@ bench() {  # NAME timing|profile R ARGS... -> drivers/<pass>.py in its image, on
     find "$repo/.venv" -path '*/rbench/benchmarks/*/data' -prune -exec rm -rf {} +
     # seccomp=unconfined: docker's default profile refuses the personality
     # call `setarch -R` makes to switch ASLR off for R
-    docker run --rm --name "$name" --user "$(id -u):$(id -g)" -e HOME=/tmp "${env[@]}" --network none \
+    docker run --rm --name "$name" --user "$(id -u):$(id -g)" -e HOME=/tmp --network none \
         --cpuset-cpus "$cpus" --cpuset-mems 0 --security-opt seccomp=unconfined \
         -v "$repo:$repo" -v "$work:$work" -w "$repo" "$img" \
-        "${pin[@]}" .venv/bin/python "drivers/$pass.py" --R "$r" --no-progress "$@" &
+        "${pin[@]}" .venv/bin/python "drivers/$pass.py" --R "$r" --no-progress ${env:+--env "${env# }"} "$@" &
     local rc=0; wait $! || rc=$?   # in the background, so the trap runs as soon as the signal arrives
     return $rc
 }

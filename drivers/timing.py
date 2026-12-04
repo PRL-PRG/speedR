@@ -22,6 +22,14 @@ class TimingParams(rb.RbenchHarnessParams):
         "metavar": "N", "help": "Iterations discarded at the start of each process."})
     config: str = field(default="default", metadata={
         "help": "speedR configuration (configs.toml) whose run-time environment to set."})
+    env: str = field(default="", metadata={
+        "metavar": "'K=V ...'",
+        "help": "More environment for R, the implementation's (impls/<name>/impl.toml)."})
+
+
+def run_env(p: TimingParams) -> dict[str, str]:
+    """R's environment: the configuration's, then the implementation's."""
+    return common.config_env(p.config) | dict(kv.split("=", 1) for kv in p.env.split())
 
 
 def command(ctx: Context[Params]) -> list[str]:
@@ -41,7 +49,7 @@ APP = (
     rb.DEFAULT_APP.with_params(TimingParams)
     .with_command(command, override=True)
     .with_filter(common.kept)
-    .with_env(lambda ctx: common.config_env(ctx.params.config))
+    .with_env(lambda ctx: run_env(ctx.params))
     .with_hook(THERMAL)
     .with_metric(THERMAL)
 )
