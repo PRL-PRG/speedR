@@ -21,6 +21,8 @@ against_base <- function(impl, mm) {
   list(runs = r, base = base, timeline = timeline(D$est, r, base$run))
 }
 short <- function(sha) substr(sha, 1, 8)
+TITLES <- c(gnur = "GNU R", rcp = "rcp", fir = "FIŘ")   # impls/<name>/impl.toml
+title_of <- function(impl) if (impl %in% names(TITLES)) TITLES[[impl]] else impl
 ```
 
 ```{r}
@@ -32,7 +34,7 @@ not_yet("Only GNU R is measured so far.")
 #| eval: !expr "length(IMPLS) > 0"
 tagList(lapply(IMPLS, function(impl) {
   machines <- unique(others$machine[others$impl == impl])
-  tagList(tags$h2(impl), machine_tabs(machines, function(mm) {
+  tagList(tags$h2(title_of(impl)), machine_tabs(machines, function(mm) {
     a <- against_base(impl, mm)
     if (is.null(a)) return(not_yet(paste0("No run of GNU R ", others$base[others$impl == impl][1],
                                           " on this machine to compare with yet.")))
@@ -41,7 +43,7 @@ tagList(lapply(IMPLS, function(impl) {
     g <- geomean_speedup(sp)
     tl <- a$timeline
     hover <- sprintf("<b>%s %s</b> (%s)<br>%s vs R %s (95%% CI %s–%s)<br>%d benchmarks",
-                     impl, short(tl$commit), fmt_date(tl$date), fmt_speedup(tl$speedup),
+                     title_of(impl), short(tl$commit), fmt_date(tl$date), fmt_speedup(tl$speedup),
                      a$base$version, fmt_speedup(tl$lo), fmt_speedup(tl$hi), tl$n)
     fig <- plot_ly(tl, x = ~date, height = 330) |>
       add_ribbons(ymin = ~lo, ymax = ~hi, fillcolor = LIGHT[["band"]], line = list(width = 0),
@@ -95,7 +97,7 @@ tagList(lapply(IMPLS, function(impl) {
                             change = vapply(seq_len(nrow(sp)), function(i) as.character(
                               status(if (!sp$significant[i]) "same" else if (sp$speedup[i] > 1) "faster" else "slower")), ""),
                             check.names = FALSE) |> setNames(c("suite", "benchmark", paste("GNU R", a$base$version),
-                                                               impl, "speedup", "95% CI", "change")),
+                                                               title_of(impl), "speedup", "95% CI", "change")),
                  searchable = TRUE, defaultPageSize = 20,
                  columns = setNames(list(colDef(minWidth = 230, cell = function(v) tags$a(href = bench_url(v), v)),
                                          colDef(html = TRUE)), c("benchmark", "change"))),
@@ -109,12 +111,14 @@ tagList(lapply(IMPLS, function(impl) {
 
 ```{r}
 known <- data.frame(
-  Implementation = c("GNU R", "rcp", "Ř (PIR)", "FastR"),
+  Implementation = c("GNU R", "rcp", "FIŘ", "Ř (PIR)", "FastR"),
   Kind = c("reference interpreter (AST + byte code)", "copy-and-patch JIT (R package on a patched GNU R)",
+           "optimising JIT: a compile server turns R closures into C through the FIŘ IR, tiering up from rcp",
            "optimising JIT", "GraalVM / Truffle"),
-  `Built on` = c("–", "GNU R 4.5.2 (patched)", "GNU R 4.1.1 (patched)", "own"),
+  `Built on` = c("–", "GNU R 4.5.2 (patched)", "GNU R 4.5.2 (patched), with rcp", "GNU R 4.1.1 (patched)", "own"),
   Status = c(as.character(status("validated")),
-             if ("rcp" %in% IMPLS) as.character(status("experimental")) else "planned",
+             vapply(c("rcp", "fir"), function(i)
+               if (i %in% IMPLS) as.character(status("experimental")) else "planned", ""),
              "planned", "planned"),
   check.names = FALSE)
 rs_table(known, columns = list(Status = colDef(html = TRUE)), pagination = FALSE, sortable = FALSE)
@@ -123,6 +127,7 @@ rs_table(known, columns = list(Status = colDef(html = TRUE)), pagination = FALSE
 ::: {.rs-notes}
 - An implementation other than GNU R is built from a commit of its repository with the compiler and settings of the GNU R release it is built on, and measured by the same harness, run design and code layouts as GNU R, on the same machines, under the same methodology. Its commits are compared with that release, never across machines.
 - **rcp:** after a benchmark's `setup()`, before its first iteration, every function the benchmark defined is compiled with `rcp_cmpfun()` (optimisation level 3); closures created inside them are compiled with them, package code runs as installed, and rcp's JIT is not used. The compilation is outside the measured iterations, as GNU R's byte-compilation is (it happens in the warm-up).
+- **FIŘ:** each commit is built with r-compile-server's benchmarking support on top (its commit 4ed03bb, or that commit ported to main), and measured as FIŘ's own benchmark profile measures it. It is compiled with GCC 14, not GCC 16 as GNU R is: with R compiled by GCC 16, R crashes as soon as FIŘ compiles its first function. Its speedups therefore include the difference between the two compilers. After a benchmark's `setup()`, a compile server starts beside R, on the node's other CPUs, and FIŘ's tiering is switched on (10 calls per tier, GNU R's JIT compiling every closure). Then `execute()` runs 50 times, as FIŘ's own driver warms up. FIŘ must have settled by then, its last 11 calls without any compilation, or the benchmark fails; then GNU R's JIT is switched off and the measured iterations run as for every implementation. Any compilation during them fails the benchmark. FIŘ's JIT exists since November 2026, so its history starts there.
 - Profiles are recorded for GNU R only: perf does not see a JIT's generated code without its help, and the category rules know GNU R's interpreter.
 - How to add one: `impls/` in the speedR repository.
 :::

@@ -62,6 +62,13 @@ def test_repository_impls_are_valid():
         assert i.reference or (i.directory / "build.sh").is_file()
 
 
+def test_impl_shell_settings():
+    i = impls.Impl(name="x1", title="X", description="d", repo="https://a/b", base="4.5.2",
+                   helpers=True, env={"R_JIT_STRATEGY": "3", "R_ENABLE_JIT": "0"})
+    sh = dict(line.split("=", 1) for line in i.shell().splitlines())
+    assert sh["impl_env"] == "'R_ENABLE_JIT=0 R_JIT_STRATEGY=3'" and sh["impl_helpers"] == "'1'"
+
+
 @pytest.mark.parametrize("toml, message", [
     ('name = "x1"\ntitle = "X"\ndescription = "d"\nrepo = "git@github.com:a/b"\nbase = "4.5.2"',
      "https://"),
@@ -70,6 +77,8 @@ def test_repository_impls_are_valid():
     ('name = "x1"\ntitle = "X"\ndescription = "d"\nrepo = "https://a/b"\nbase = "4.5.2"',
      "needs a build.sh"),
     ('name = "x1"\ntitle = "X"\ndescription = "d"\nflavour = "mint"', "unknown keys"),
+    ('name = "x1"\ntitle = "X"\ndescription = "d"\nrepo = "https://a/b"\nbase = "4.5.2"\n'
+     'env = { R_JIT = "a b" }', "env R_JIT"),
 ])
 def test_invalid_impls_are_rejected(tmp_path, toml, message):
     (tmp_path / "x1").mkdir()

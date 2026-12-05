@@ -1,6 +1,7 @@
 """speedR's timing pass: r-benchmarks' default app with speedR's R command,
 run design and configuration environment (see common.py)."""
 
+import sys
 from dataclasses import field
 
 import common
@@ -22,6 +23,17 @@ class TimingParams(rb.RbenchHarnessParams):
         "metavar": "N", "help": "Iterations discarded at the start of each process."})
     config: str = field(default="default", metadata={
         "help": "speedR configuration (configs.toml) whose run-time environment to set."})
+    env: str = field(default="", metadata={
+        "metavar": "'K=V ...'",
+        "help": "More environment for R, the implementation's (impls/<name>/impl.toml)."})
+    record_failures: bool = field(default=False, metadata={
+        "help": "Exit 0 when benchmarks fail: their failures are the result (an implementation "
+                "that cannot run them), not the pass's. Without it, as bench: 1."})
+
+
+def run_env(p: TimingParams) -> dict[str, str]:
+    """R's environment: the configuration's, then the implementation's."""
+    return common.config_env(p.config) | dict(kv.split("=", 1) for kv in p.env.split())
 
 
 def command(ctx: Context[Params]) -> list[str]:
@@ -41,10 +53,11 @@ APP = (
     rb.DEFAULT_APP.with_params(TimingParams)
     .with_command(command, override=True)
     .with_filter(common.kept)
-    .with_env(lambda ctx: common.config_env(ctx.params.config))
+    .with_env(lambda ctx: run_env(ctx.params))
     .with_hook(THERMAL)
     .with_metric(THERMAL)
 )
 
 if __name__ == "__main__":
-    APP.main()
+    report = APP.main(exit_on_failure=False)
+    sys.exit(1 if report.failures and "--record-failures" not in sys.argv[1:] else 0)

@@ -1,0 +1,18 @@
+# FIŘ: the optimising JIT of r-compile-server. A compile server (server/, Java)
+# compiles R closures through the FIŘ IR to C, for its client, the rsh package
+# (client/rsh), which tiers R code up from rcp's copy-and-patch baseline in
+# the same patched GNU R as rcp. Built at a commit with the repository's
+# benchmarking support on top (fetch.sh), compared with the GNU R release it
+# patches.
+name = "fir"
+title = "FIŘ"
+description = "Optimising JIT: a compile server turns R closures into C through the FIŘ IR, tiering up from rcp"
+status = "experimental"
+repo = "https://github.com/PRL-PRG/r-compile-server"
+base = "4.5.2"
+layouts = true
+# the compile server runs beside R (profile.R)
+helpers = true
+# as FIŘ's own benchmark driver (benchmarks/rbench-fir.py) starts R: GNU R's
+# JIT off until profile.R switches tiering on, then compiling every closure
+env = { R_ENABLE_JIT = "0", R_JIT_STRATEGY = "3" }

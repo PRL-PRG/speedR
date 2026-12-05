@@ -12,11 +12,12 @@ built from (`base`). Its directory holds
                  runs in the image, with no network, after build/layouts.sh's
                  rules if `layouts` (node/speedr-node)
     fetch.sh     optional, BASE_TARBALL: completes a fresh checkout while there
-                 is network (submodules are already there)
+                 is network (submodules are already there), in the image
     Dockerfile   optional: the image to build in, on top of speedr-toolchain
     profile.R    optional: sourced by the harness before the benchmark (its
                  rbench_prepare() runs after setup()): what switches the
                  implementation on for the measured iterations
+    *.patch      optional: files fetch.sh applies; part of the build id
 """
 
 import re
@@ -31,6 +32,8 @@ REFERENCE = "gnur"
 STATUS = {"validated", "experimental", "planned"}
 NAME = re.compile(r"^[a-z][a-z0-9]*$")   # no dashes: a source label is <name>-<commit>
 RELEASE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+ENV_VALUE = re.compile(r"^[A-Za-z0-9_.,:/+-]*$")   # no quoting needed in the shell
 
 
 class ImplError(ValueError):
@@ -47,6 +50,9 @@ class Impl:
     base: str = ""          # the GNU R release it is built from, and compared with
     track: str = ""         # branch measured every night it moved (empty: on request only)
     layouts: bool = False   # its R binary relinks at speedR's code layouts like GNU R's
+    env: dict = field(default_factory=dict)   # environment its R runs with (timing pass)
+    helpers: bool = False   # profile.R starts processes beside R (a compile server): they
+                            # get the housekeeping CPUs, R keeps the benchmark CPU alone
     extra: dict = field(default_factory=dict)
 
     @property
@@ -65,8 +71,12 @@ class Impl:
         need(bool(NAME.match(self.name)), "name must be lowercase letters and digits")
         need(self.status in STATUS, f"status must be one of {sorted(STATUS)}")
         need(not self.extra, f"unknown keys: {sorted(self.extra)}")
+        for k, v in self.env.items():
+            need(bool(ENV_NAME.match(k)) and isinstance(v, str) and bool(ENV_VALUE.match(v)),
+                 f"env {k}: a variable name, and a string of letters, digits and _.,:/+-")
         if self.reference:
-            need(not (self.repo or self.base or self.track), "GNU R has no repo, base or track")
+            need(not (self.repo or self.base or self.track or self.env or self.helpers),
+                 "GNU R has no repo, base, track, env or helpers")
             return
         need(self.repo.startswith("https://"), "repo must be an https:// git URL")
         need(bool(RELEASE.match(self.base)), "base must be a GNU R release, e.g. 4.5.2")
@@ -77,7 +87,9 @@ class Impl:
         has = {f: (self.directory / f).is_file() for f in ("fetch.sh", "Dockerfile", "profile.R")}
         vals = {"repo": self.repo, "base": self.base, "track": self.track,
                 "layouts": int(self.layouts), "fetch": int(has["fetch.sh"]),
-                "dockerfile": int(has["Dockerfile"]), "profile": int(has["profile.R"])}
+                "dockerfile": int(has["Dockerfile"]), "profile": int(has["profile.R"]),
+                "env": " ".join(f"{k}={v}" for k, v in sorted(self.env.items())),
+                "helpers": int(self.helpers)}
         return "\n".join(f"impl_{k}='{v}'" for k, v in vals.items())
 
 
