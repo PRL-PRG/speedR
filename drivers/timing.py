@@ -1,6 +1,7 @@
 """speedR's timing pass: r-benchmarks' default app with speedR's R command,
 run design and configuration environment (see common.py)."""
 
+import sys
 from dataclasses import field
 
 import common
@@ -25,6 +26,9 @@ class TimingParams(rb.RbenchHarnessParams):
     env: str = field(default="", metadata={
         "metavar": "'K=V ...'",
         "help": "More environment for R, the implementation's (impls/<name>/impl.toml)."})
+    record_failures: bool = field(default=False, metadata={
+        "help": "Exit 0 when benchmarks fail: their failures are the result (an implementation "
+                "that cannot run them), not the pass's. Without it, as bench: 1."})
 
 
 def run_env(p: TimingParams) -> dict[str, str]:
@@ -55,4 +59,5 @@ APP = (
 )
 
 if __name__ == "__main__":
-    APP.main()
+    report = APP.main(exit_on_failure=False)
+    sys.exit(1 if report.failures and "--record-failures" not in sys.argv[1:] else 0)

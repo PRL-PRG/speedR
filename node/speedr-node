@@ -105,9 +105,10 @@ impl_source() {  # IMPL REF -> label IMPL-<commit>; the commit's source, with it
         git -C "$t/src" -c advice.detachedHead=false checkout -q "$commit"
         git -C "$t/src" submodule -q update --init --recursive --depth 1
         # in its image, with network, as everything else it runs
+        # (what it prints goes to stderr: this function's output is the label)
         [ "$impl_fetch" = 0 ] || docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
             --cpuset-cpus "$housekeeping_cpus" -v "$repo:$repo:ro" -v "$work/src:$work/src:ro" -v "$t:$t" \
-            -w "$t/src" "$(impl_image "$impl")" "$repo/impls/$impl/fetch.sh" "$(tarball "$impl_base")"
+            -w "$t/src" "$(impl_image "$impl")" "$repo/impls/$impl/fetch.sh" "$(tarball "$impl_base")" >&2
         {
             echo "impl=$impl"; echo "base=$impl_base"; echo "repo=$impl_repo"; echo "ref=$ref"
             echo "commit=$commit"; echo "commit_date=$(git -C "$t/src" log -1 --format=%cI "$commit")"
@@ -240,6 +241,9 @@ bench() {  # NAME timing|profile R ARGS... -> drivers/<pass>.py in its image, on
             cpus=$bench_cpus,$housekeeping_cpus pin=(taskset -c "$bench_cpus")
             env="$env SPEEDR_HELPER_CPUS=$housekeeping_cpus"
         fi
+        # a benchmark it cannot run is a result, recorded as failing (methodology);
+        # for GNU R a failure fails the pass
+        set -- --record-failures "$@"
     fi
     [ "$pass" = timing ] || img=$profile_image
     # setup() caches inputs in the benchmarks' data/ folders, some per R
