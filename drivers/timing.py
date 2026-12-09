@@ -1,8 +1,12 @@
 """speedR's timing pass: r-benchmarks' default app with speedR's R command,
 run design and configuration environment (see common.py)."""
 
+import functools
+import subprocess
 import sys
+import tempfile
 from dataclasses import field
+from pathlib import Path
 
 import common
 import rbench as rb
@@ -26,14 +30,30 @@ class TimingParams(rb.RbenchHarnessParams):
     env: str = field(default="", metadata={
         "metavar": "'K=V ...'",
         "help": "More environment for R, the implementation's (impls/<name>/impl.toml)."})
+    counters: bool = field(default=True, metadata={
+        "help": "Count each iteration's instructions and cycles (the harness's RBENCH_COUNTERS; "
+                "Linux: user space, macOS: user and kernel). Without them: --no-counters."})
     record_failures: bool = field(default=False, metadata={
         "help": "Exit 0 when benchmarks fail: their failures are the result (an implementation "
                 "that cannot run them), not the pass's. Without it, as bench: 1."})
 
 
+@functools.cache
+def counters_lib() -> str:
+    """r-benchmarks' perf/counters.c, built once per pass (it needs no R headers)."""
+    lib = Path(tempfile.mkdtemp(prefix="speedr-counters-")) / "counters.so"
+    subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-o", str(lib),
+                    str(Path(rb.__file__).parent / "perf" / "counters.c")], check=True)
+    return str(lib)
+
+
 def run_env(p: TimingParams) -> dict[str, str]:
-    """R's environment: the configuration's, then the implementation's."""
-    return common.config_env(p.config) | dict(kv.split("=", 1) for kv in p.env.split())
+    """R's environment: the configuration's, then the implementation's, and the
+    harness's counters."""
+    env = common.config_env(p.config) | dict(kv.split("=", 1) for kv in p.env.split())
+    if p.counters:
+        env["RBENCH_COUNTERS"] = counters_lib()
+    return env
 
 
 def command(ctx: Context[Params]) -> list[str]:

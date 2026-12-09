@@ -38,8 +38,11 @@ SUITE_REPO = "https://github.com/PRL-PRG/r-benchmarks"
 BUILD_KEYS = {"source", "version", "date", "id", "toolchain"}
 
 SAMPLE_COLUMNS = ["benchmark", "process", "time_ms", "gc_ms", "max_rss_mb",
-                  "cpu_temp_max", "cpu_throttle", "suspect"]
-ITERATION_COLUMNS = ["benchmark", "process", "iteration", "warmup", "time_ms", "gc_ms"]
+                  "cpu_temp_max", "cpu_throttle", "suspect", "instructions", "cycles"]
+# instructions, cycles: user-space, R's alone (the harness's counters); empty
+# where a run has none
+ITERATION_COLUMNS = ["benchmark", "process", "iteration", "warmup", "time_ms", "gc_ms",
+                     "instructions", "cycles"]
 # a profile run: one row per recording and category, and the largest reasons
 # a sample has no category (categorize.R's columns)
 PROFILE_COLUMNS = ["benchmark", "recording", "category", "samples", "share"]
@@ -66,6 +69,10 @@ def _values(e: dict, metric: str, warmup: bool = False) -> list[float]:
             for s in i["samples"] if s["metric"] == metric]
 
 
+def _count(values: list[float]) -> int | None:
+    return round(statistics.median(values)) if values else None
+
+
 def processes(report: dict) -> list[dict]:
     """One row per R process of a bench report: the median of its measured
     iterations, and what the process itself recorded. A failed process has no
@@ -84,9 +91,15 @@ def processes(report: dict) -> list[dict]:
             "cpu_temp_max": temp["value"] if temp else None,
             "cpu_throttle": thr["value"] if thr else None,
             "suspect": any(s["extra"].get("suspect") for s in (temp, thr) if s),
+            "instructions": _count(_values(e, "instructions")) if ok else None,
+            "cycles": _count(_values(e, "cycles")) if ok else None,
             "failure": e["failure"],
         })
     return rows
+
+
+def _int(v: float | None) -> int | None:
+    return None if v is None else round(v)
 
 
 def iterations(report: dict) -> list[dict]:
@@ -97,7 +110,9 @@ def iterations(report: dict) -> list[dict]:
             rows.append({"benchmark": _benchmark(e), "process": e["run"],
                          "iteration": i["samples"][0]["iteration"] if i["samples"] else None,
                          "warmup": i["warmup"], "time_ms": m.get("runtime"),
-                         "gc_ms": m.get("gc")})
+                         "gc_ms": m.get("gc"),
+                         "instructions": _int(m.get("instructions")),
+                         "cycles": _int(m.get("cycles"))})
     return rows
 
 
@@ -311,7 +326,7 @@ def rebuild_index(mdir: Path) -> None:
     }
     extra = {"runs.csv": ["node", "started", "sentinel_status", "probe_status",
                           "thermal_suspect", "base", "commit", "ref"],
-             "samples.csv": ["cpu_temp_max", "cpu_throttle", "suspect"],
+             "samples.csv": ["cpu_temp_max", "cpu_throttle", "suspect", "instructions", "cycles"],
              "profiles.csv": PROFILE_RUN_COLUMNS}
     for name, rows in tables.items():
         write_csv(idx / name, results.INDEX_TABLES[name] + extra.get(name, []), rows)

@@ -12,7 +12,9 @@ speedR needs differently:
 - the run design (guidelines §3) and perf settings (§6) as defaults;
 - the configuration's run-time environment from speedR's configs.toml;
 - the benchmarks speedR leaves out (PRUNED);
-- the timing pass also records CPU temperature and throttling (bench's Thermal).
+- the timing pass also records CPU temperature and throttling (bench's Thermal)
+  and each iteration's instructions and cycles (the harness's
+  RBENCH_COUNTERS).
 """
 
 import platform
