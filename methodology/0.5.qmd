@@ -133,6 +133,23 @@ compiles them through the FIŘ intermediate representation to C.
   in the CPU's branch predictors carried into the next: about one
   `convolution` iteration in fifteen ran 37% slower, and `att3_5`, `em` and
   `matmult_triplp` moved by whole processes.
+- Next to the clock, the harness reads the processor's own counts of the
+  **instructions** R executed in the iteration and the **cycles** they took
+  (on Linux: user space, R's thread). A process's count is its median
+  measured iteration's. Counts are for explaining times, never a result in
+  themselves: no speedup or change detection uses them. Where a time moves by
+  whole percents between processes, the instruction count repeats to a few
+  parts in 100 million (median 1.3e-8, at most 7e-8 over the suite); so a
+  changed time with an unchanged count is where the code sits or how the
+  processor ran it, and a changed count is a change in what ran. Counting
+  does not slow R: in passes alternating without and with counts (A, B, B, A
+  on one node, R 4.5.2) the suite's geometric mean moved by −0.03% (95%
+  [−0.13, +0.06]) and the benchmark core took as many timer interrupts. Single
+  benchmarks did shift, by about 0.1–0.3% either way and consistently
+  (`att3_1` +0.08% in each of three blocks), as with a change of memory
+  layout (the counters' library is loaded into R): a run with counts and one
+  without differ by up to that, within what a comparison resolves. Runs from 9 December 2026 have
+  them.
 - Runs execute in the build's container, pinned to one isolated CPU core, with
   no network.
 - The machine runs a pinned kernel, with the benchmark core isolated from the

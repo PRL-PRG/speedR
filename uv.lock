@@ -194,7 +194,7 @@ wheels = [
 [[package]]
 name = "rbench"
 version = "0.1.0"
-source = { git = "https://github.com/PRL-PRG/r-benchmarks.git?rev=cf04f706a745b0e8679628aacb6b4df8e3345650#cf04f706a745b0e8679628aacb6b4df8e3345650" }
+source = { git = "https://github.com/PRL-PRG/r-benchmarks.git?rev=05dd77d9908a9a7db3193bc9ee9232b5a082390b#05dd77d9908a9a7db3193bc9ee9232b5a082390b" }
 dependencies = [
     { name = "bench" },
 ]
@@ -378,7 +378,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "jsonschema", specifier = ">=4.22" },
-    { name = "rbench", git = "https://github.com/PRL-PRG/r-benchmarks.git?rev=cf04f706a745b0e8679628aacb6b4df8e3345650" },
+    { name = "rbench", git = "https://github.com/PRL-PRG/r-benchmarks.git?rev=05dd77d9908a9a7db3193bc9ee9232b5a082390b" },
 ]
 
 [package.metadata.requires-dev]

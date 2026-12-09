@@ -9,10 +9,14 @@ RUN_ID = "20261120T010000Z-abc123"
 SHA = "0123456789abcdef0123456789abcdef01234567"
 
 
-def execution(suite, name, run, times, failure=None, temp=60.0, hot=False):
+def execution(suite, name, run, times, failure=None, temp=60.0, hot=False, counters=False):
     its = [{"warmup": i == 0, "samples": [
         {"metric": "runtime", "value": t, "unit": "ms", "iteration": i, "extra": {}},
-        {"metric": "gc", "value": t / 10, "unit": "ms", "iteration": i, "extra": {}}]}
+        {"metric": "gc", "value": t / 10, "unit": "ms", "iteration": i, "extra": {}}] + ([
+        {"metric": "instructions", "value": t * 1e6 + 0.0, "unit": "count", "iteration": i,
+         "extra": {}},
+        {"metric": "cycles", "value": t * 4.2e6, "unit": "count", "iteration": i,
+         "extra": {}}] if counters else [])}
         for i, t in enumerate(times)]
     extra = {"suspect": True} if hot else {}
     return {"suite": suite, "benchmark": name, "variant_label": "", "run": run,
@@ -60,6 +64,17 @@ def test_processes_take_the_median_of_measured_iterations():
     assert rows[1]["suspect"] and rows[1]["cpu_temp_max"] == 95.0
     assert rows[2]["time_ms"] is None and rows[2]["failure"] == "object 'x' not found"
     assert ingest.run_design(REPORT) == {"runs": 2, "iterations": 4, "warmups": 1}
+    assert rows[0]["instructions"] is None   # a run without the harness's counters
+
+
+def test_counters_are_the_median_of_measured_iterations():
+    report = {"executions": [execution("areWeFast", "bounce", 1, [900, 850, 860, 870],
+                                       counters=True)]}
+    row = ingest.processes(report)[0]
+    assert row["instructions"] == 860_000_000 and row["cycles"] == 3_612_000_000
+    its = ingest.iterations(report)
+    assert [i["instructions"] for i in its] == [900_000_000, 850_000_000, 860_000_000, 870_000_000]
+    assert isinstance(its[0]["cycles"], int)
 
 
 def test_passes_become_processes():
