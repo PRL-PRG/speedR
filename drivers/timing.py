@@ -2,6 +2,7 @@
 run design and configuration environment (see common.py)."""
 
 import functools
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -39,10 +40,13 @@ class TimingParams(rb.RbenchHarnessParams):
 
 
 @functools.cache
-def counters_lib() -> str:
-    """r-benchmarks' perf/counters.c, built once per pass (it needs no R headers)."""
+def counters_lib(R: Path) -> str:
+    """r-benchmarks' perf/counters.c, built once per pass with R's own C compiler
+    (the images have no `cc`; it needs no R headers)."""
+    cc = shlex.split(subprocess.run([str(R), "CMD", "config", "CC"], check=True,
+                                    capture_output=True, text=True).stdout)
     lib = Path(tempfile.mkdtemp(prefix="speedr-counters-")) / "counters.so"
-    subprocess.run(["cc", "-O2", "-shared", "-fPIC", "-o", str(lib),
+    subprocess.run([*cc, "-O2", "-shared", "-fPIC", "-o", str(lib),
                     str(Path(rb.__file__).parent / "perf" / "counters.c")], check=True)
     return str(lib)
 
@@ -52,7 +56,7 @@ def run_env(p: TimingParams) -> dict[str, str]:
     harness's counters."""
     env = common.config_env(p.config) | dict(kv.split("=", 1) for kv in p.env.split())
     if p.counters:
-        env["RBENCH_COUNTERS"] = counters_lib()
+        env["RBENCH_COUNTERS"] = counters_lib(p.R)
     return env
 
 
