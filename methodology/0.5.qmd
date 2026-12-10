@@ -67,6 +67,41 @@ repetition and process management belong to the shared harness, driven by the
   is repeated: the binary is byte for byte what compiling with the filler
   gives, and the rest of the installation is the same files.
 
+## R on macOS {#macos}
+
+A Mac measures GNU R the way macOS users run it: natively, on Apple's
+hardware and OS. The first is machine `m1`, an M1 MacBook Air; it measures
+releases from R 4.1.0, the first that builds for Apple silicon. As for every
+machine, its results are compared only with its own.
+
+- **Built the way CRAN builds its macOS installer**, the `configure` call R
+  4.6.2's arm64 installer records: Apple clang, CRAN's gfortran 14.2 and
+  libraries, an R framework (so R's code is in a shared `libR`),
+  `-falign-functions=64 -g -O2`, R's own BLAS and LAPACK (not Apple's
+  Accelerate), the recommended packages. Unlike CRAN: no X11 and no Tcl/Tk
+  (neither matters for speed), and, as on Linux, **one compiler for every
+  version** (the Command Line Tools' clang 21, updates off), not CRAN's of the
+  time. By version, as CRAN built them: macOS 11 as the oldest target for R
+  4.1 to 4.5, 13 from R 4.6; R 4.1 to 4.5 also need room in their program
+  for the framework's install names, and R 4.1 the curl answer.
+- **The same four code layouts**: the filler is the first object of
+  `libR`'s link. A framework names its own path in every library it holds, so
+  each layout is a build of its own rather than a relinked copy.
+- **A run is the same**: four processes per benchmark, one per layout, each
+  1 warm-up and 4 measured iterations, the same order, the probe and the
+  sentinel (the same benchmarks on R 4.5.2 built here, against the Mac's own
+  reference). What differs, because macOS offers no other way:
+  - no core is reserved or pinned; the Mac runs one benchmark at a time and
+    nothing else of note (nobody logged in, indexing, updates and sleep off).
+    A single busy performance core holds 3.2 GHz indefinitely, fanless as the
+    Air is (2.5 hours measured);
+  - address-space randomisation stays on: macOS randomises R's memory even
+    when asked not to;
+  - a build uses every core and heats the Mac, so a run waits 5 minutes after
+    one;
+  - no CPU temperature record and no profile pass (both Linux's); instruction
+    counts include the kernel's (counting user space alone needs root).
+
 ## Other implementations {#implementations}
 
 speedR measures other implementations of R next to GNU R, each against the

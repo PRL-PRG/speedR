@@ -9,7 +9,9 @@
 #
 # SOURCE as node/speedr-node takes it: a GNU R release (4.5.2), devel, or
 # another implementation at a branch or commit (rcp@main). The job resolves it
-# once, so its build and its run are of the same snapshot or commit.
+# once, so its build and its run are of the same snapshot or commit. On a Mac's
+# partition (SPEEDR_PARTITION=m1: machines/<partition>.toml says macOS), GNU R
+# releases only, through node/speedr-mac.
 #
 # Jobs run as the speedr account, whatever account submits them, from its
 # checkout ~speedr/speedr on the node. Job output: ~speedr/speedr-work/slurm-<job>.out;
@@ -18,6 +20,9 @@ set -euo pipefail
 [ "$(id -un)" = speedr ] || exec sudo -n -u speedr -H "$0" "$@"
 partition=${SPEEDR_PARTITION:-kabylake}
 node=$HOME/speedr/node/speedr-node   # the same path on the node
+# a Mac's jobs run here, on the controller, and work on the Mac (node/speedr-mac)
+mac=0; grep -q '^os = "macos"' "$HOME/speedr/machines/$partition.toml" 2>/dev/null && mac=1
+[ "$mac" = 0 ] || { node=$HOME/speedr/node/speedr-mac; mkdir -p "$HOME/speedr-work"; }
 
 title() { case $1 in *@*) echo "$1" ;; *) echo "R-$1" ;; esac; }   # SOURCE -> job name
 
@@ -33,6 +38,11 @@ build)
     ;;
 run|profile)
     s=$1; shift
+    if [ "$mac" = 1 ]; then   # it builds what it runs; no profile pass on macOS (perf is Linux's)
+        [ "$cmd" = run ] || { echo "no profile pass on $partition" >&2; exit 2; }
+        echo "$(job "run $(title "$s")" "$node run $s ${*@Q}") run $(title "$s")"
+        exit 0
+    fi
     echo "$(job "$cmd $(title "$s")" "l=\$($node resolve $s) && $node build \$l && $node $cmd \$l ${*@Q}") $cmd $(title "$s")"
     ;;
 *) echo "usage: $0 build SOURCE... | run|profile SOURCE [driver args]" >&2; exit 2 ;;

@@ -1,0 +1,27 @@
+# How every R version is built on macOS (speedr/build.py, `speedr build-env
+# --os macos`): CRAN's way (build/build-r-macos.sh), with what varies by
+# version. Rules as in settings.toml (`from`/`until` inclusive, compared with
+# the version a source tree declares); a rule's `env` is the build's
+# environment, for configure (its variables and cache answers) and make.
+#
+# R before 4.1.0 does not build for arm64 macOS (nor did CRAN ship one).
+
+[[rule]]
+why = """The oldest macOS the build runs on, as CRAN's installers record it
+(LC_BUILD_VERSION minos): 13.0 for R 4.6. It must be set: gfortran 14.2 would
+otherwise derive one from the running kernel, which clang rejects."""
+env = { MACOSX_DEPLOYMENT_TARGET = "13.0" }
+
+[[rule]]
+why = """CRAN built R 4.1 to 4.5 for macOS 11 (big-sur-arm64); R 4.1's Quartz
+device does not compile for a newer target. Their program is also linked
+without room for the framework's longer install names (`make install` fails
+in install_name_tool; R 4.6 has the flag by itself). Every 4.5.x."""
+until = "4.5.99"
+env = { MACOSX_DEPLOYMENT_TARGET = "11.0", MAIN_LDFLAGS = "-Wl,-headerpad_max_install_names" }
+
+[[rule]]
+why = """R < 4.2 rejects macOS' libcurl 8 as "not version 7"; the answers only
+skip that version check (as settings.toml)."""
+until = "4.1.3"
+env = { r_cv_have_curl722 = "yes", r_cv_have_curl728 = "yes" }

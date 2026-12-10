@@ -179,7 +179,10 @@ def build_meta(spool_run: Path) -> dict:
         "suite": {"repo": SUITE_REPO, "commit": run["rbench"], "bench_commit": run["bench"],
                   "speedr_commit": run["speedr"], "benchmarks": len({_benchmark(e) for e in
                                                                     report["executions"]})},
-        "run_design": run_design(report) | {"cpuset": run["cpuset"], "aslr": False},
+        # address-space randomisation: off for R on Linux (setarch -R), on on
+        # macOS (which keeps randomising R's memory even when asked not to)
+        "run_design": run_design(report) | {"cpuset": run["cpuset"],
+                                            "aslr": run.get("aslr") == "1"},
         "host": {"node": run["node"], "kernel": run["kernel"], "cmdline": run["cmdline"],
                  "os_release": run["os_release"], "boot_id": run["boot_id"],
                  "uptime_s": float(run["uptime_s"]), "slurm_job": run.get("job", ""),
@@ -304,12 +307,16 @@ def rebuild_index(mdir: Path) -> None:
     machine_rows = []
     for name, host in sorted(latest_host.items()):
         reg = registry.get(name)
+        linux = reg is None or reg.os == "linux"
         versions = [r["version"] for r in runs if r["machine"] == name and r["kind"] == "release"]
         machine_rows.append({
             "machine": name, "os": reg.os if reg else "", "arch": reg.arch if reg else "",
             "cpu": reg.cpu if reg else "",
-            "kernel": f"Linux {host['kernel']} ({host['os_release']})",
-            "toolchain": f"GCC 16 (gcc:16), R's own BLAS; image {host['toolchain'][:19]}…",
+            "kernel": (f"Linux {host['kernel']} ({host['os_release']})" if linux
+                       else f"{host['os_release']}, {host['kernel']}"),
+            "toolchain": (f"GCC 16 (gcc:16), R's own BLAS; image {host['toolchain'][:19]}…"
+                          if linux else "CRAN's recipe: Apple clang, gfortran 14.2, R's own "
+                          f"BLAS; toolchain {host['toolchain'][:12]}…"),
             "profiler": reg.profiler if reg else "", "profiles": reg.profiles if reg else "",
             "wake": reg.wake if reg else "",
             "first_version": min(versions, key=_version_key) if versions else "",

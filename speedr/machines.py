@@ -24,7 +24,7 @@ RUNTIME = {"docker", "native"}
 PROFILER = {"perf", "samply", "xctrace", "etw", "none"}
 PROFILES = {"validated", "experimental", "none"}
 
-NAME = re.compile(r"^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$")
+NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$")
 
 
 class MachineError(ValueError):

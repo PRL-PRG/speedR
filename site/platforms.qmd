@@ -46,6 +46,7 @@ latest <- do.call(rbind, lapply(ms$machine, function(mm) {
   r <- rel[rel$machine == mm, ]
   lr <- r[which.max(r$date), ]
   pr <- D$profiles[D$profiles$run == lr$run, ]
+  if (nrow(pr) == 0) return(NULL)   # a machine without profiles (macOS: no profile pass)
   g <- aggregate(share ~ benchmark + group, data = pr, FUN = sum)
   g <- aggregate(share ~ group, data = g, FUN = mean)
   g$machine <- paste0(machine_label(mm), if (ms$profiles[ms$machine == mm] != "validated") " ⚠" else "")
