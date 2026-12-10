@@ -39,3 +39,14 @@ def test_bad_input(tmp_path):
     p.write_text('[[rule]]\ncflags = "-O3"\n')
     with pytest.raises(build.BuildError, match="unknown keys"):
         build.environment("4.6.2", p)
+
+
+@pytest.mark.parametrize("version, target, headerpad, curl", [
+    ("4.1.2", "11.0", True, True), ("4.2.0", "11.0", True, False), ("4.5.2", "11.0", True, False),
+    ("4.6.2", "13.0", False, False), ("4.7.0 Under development (unstable)", "13.0", False, False),
+])
+def test_macos_cran_settings_by_version(version, target, headerpad, curl):
+    e = build.macos_environment(version)
+    assert e["MACOSX_DEPLOYMENT_TARGET"] == target
+    assert ("MAIN_LDFLAGS" in e) == headerpad
+    assert ("r_cv_have_curl728" in e) == curl

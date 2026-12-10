@@ -1,0 +1,62 @@
+#!/bin/bash
+# speedR's job on a Mac's partition. Slurm runs a Mac's jobs on the controller
+# (prlprg-bench-infra MAC.md), so this runs there, from the controller's
+# checkout, and works on the Mac through prlprg-bench-mac: it copies the
+# checkout over (without .git and .venv; uv syncs its own), runs
+# node/speedr-mac-node there and copies a run's results into the spool.
+#
+#   speedr-mac build VERSION                 build R (cached by build id)
+#   speedr-mac sentinel                      the sentinel alone
+#   speedr-mac run VERSION [timing.py args]  build if need be, sentinel, timing pass
+#                                            -> the spool, run.env last
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+spool=${SPEEDR_SPOOL:-/srv/speedr/spool}
+# the prolog's probe of the Mac, on the controller
+probe=/run/prlprg-bench/probe.json
+mac=prlprg-bench-mac
+remote=speedr   # the copy of the checkout, in the Mac account's home
+
+on_mac() {  # SPEEDR-MAC-NODE ARGS... (as words for the Mac's shell)
+    "$mac" "cd $remote && SPEEDR_MACHINE=${SLURM_JOB_PARTITION:-m1} SPEEDR_NODE=${SLURMD_NODENAME:-} SPEEDR_JOB=${SLURM_JOB_ID:-} SPEEDR_COMMIT=$commit node/speedr-mac-node $*"
+}
+
+commit=$(git -C "$repo" rev-parse HEAD)
+rsync -a --delete --exclude .git --exclude .venv --exclude __pycache__ --exclude 'site/_*' \
+    -e "$mac" "$repo/" "mac:$remote/"
+"$mac" "cd $remote && \$HOME/.local/bin/uv sync -q --frozen"
+
+cmd=${1:-}; shift || true
+case $cmd in
+build|sentinel)
+    on_mac "$cmd" "$@"
+    ;;
+run)
+    v=$1; shift
+    built=$(on_mac build "$v") || { echo "$built"; exit 1; }
+    echo "$built"
+    # a build heats the Mac (every core, no fan): let it cool before timing
+    case $built in *": built "*) sleep 300 ;; esac
+    rc=0; log=$(on_mac run "$v" "${@@Q}" | tee /dev/stderr) || rc=$?
+    out=$(echo "$log" | sed -n 's/^results: //p' | tail -1)
+    if [ "$rc" = 3 ]; then
+        echo "sentinel failed: not running the timing pass on the Mac"
+        if [ -n "${SLURM_JOB_ID:-}" ]; then   # keep the job, held, for when the box is fixed
+            scontrol update jobid="$SLURM_JOB_ID" comment="sentinel failed on the Mac"
+            scontrol requeuehold "$SLURM_JOB_ID"
+        fi
+        exit 1
+    fi
+    [ -n "$out" ] || exit 1
+    # into the spool as <label>/<run_id>/, the probe added, run.env last:
+    # the controller ingests a run once it has arrived
+    run=${out#*/results/}; dest=$spool/$run; mkdir -p "$dest"
+    rsync -a --exclude run.env.new -e "$mac" "mac:$out/" "$dest/"
+    [ -r "$probe" ] && cp "$probe" "$dest/"
+    rsync -a -e "$mac" "mac:$out/run.env.new" "$dest/run.env.new"
+    mv "$dest/run.env.new" "$dest/run.env"
+    echo "results: $dest"
+    exit $rc
+    ;;
+*) echo "usage: $0 build VERSION | sentinel | run VERSION [timing args]" >&2; exit 2 ;;
+esac

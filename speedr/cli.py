@@ -58,7 +58,8 @@ def cmd_methodology(args: argparse.Namespace) -> int:
 
 
 def cmd_build_env(args: argparse.Namespace) -> int:
-    for k, v in build.environment(args.version).items():
+    env = build.macos_environment if args.os == "macos" else build.environment
+    for k, v in env(args.version).items():
         print(f"{k}={v}")
     return 0
 
@@ -133,7 +134,8 @@ def parser() -> argparse.ArgumentParser:
     mv.add_argument("--current", action="store_true", help="print only the one new runs use")
     mv.set_defaults(func=cmd_methodology)
     b = sub.add_parser("build-env", help="the compilers and configure answers to build an R "
-                       "version with (build/settings.toml)")
+                       "version with (build/settings.toml, settings-macos.toml)")
+    b.add_argument("--os", choices=["linux", "macos"], default="linux")
     b.add_argument("version",
                    help='a VERSION file\'s line, e.g. 4.6.2 or "4.7.0 Under development"')
     b.set_defaults(func=cmd_build_env)

@@ -1,0 +1,181 @@
+#!/bin/bash
+# speedR on a Mac, natively (no containers on macOS): what node/speedr-node
+# does on a Linux node, for GNU R releases. node/speedr-mac runs it there, as
+# the Mac's job account, from a copy of the controller's checkout; the
+# results go back to the controller's spool through it. macOS' bash is 3.2.
+#
+#   speedr-mac-node resolve VERSION          download the release (4.5.2): its label
+#   speedr-mac-node id|build LABEL           the build id | build R (cached by build id)
+#                                            in $work/r/<id>/R.framework, and its layouts
+#   speedr-mac-node sentinel                 the sentinel alone
+#   speedr-mac-node run LABEL [timing.py args]
+#                                            sentinel, then one pass of the suite per code
+#                                            layout -> $work/results/LABEL/RUN_ID/ (run.env.new)
+#
+# The machine is $SPEEDR_MACHINE (machines/<name>.toml); node/speedr-mac sets
+# it and SPEEDR_NODE, SPEEDR_JOB, SPEEDR_COMMIT (the Slurm node, job and the
+# checkout's commit: this copy has no .git). How a version is built:
+# build/build-r-macos.sh, build/settings-macos.toml.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+work=${SPEEDR_WORK:-$HOME/speedr-work}
+# the code layouts, as on Linux (node/speedr-node, methodology 0.5)
+layouts="0 1000 2100 3300"
+cran=https://cloud.r-project.org/src/contrib
+extra_pkg=clusterGeneration
+mkdir -p "$work/src" "$work/results" "$work/r"
+speedr() { "$repo/.venv/bin/speedr" "$@"; }
+
+tarball_file() {  # TARBALL NAME -> first line of the top-level file NAME
+    local m; m=$(tar -tzf "$1" | awk -v n="$2" '$0 ~ "^[^/]+/" n "$" && !f { print; f = 1 }')
+    [ -n "$m" ] || return 0
+    tar -xzOf "$1" "$m" | head -n 1
+}
+
+tarball() { echo "$work/src/R-$1.tar.gz"; }
+source_version() { tarball_file "$(tarball "$1")" VERSION; }
+source_date() {
+    tar -xzOf "$(tarball "$1")" "R-$1/SVN-REVISION" | sed -n 's/^Last Changed Date: *//p' | head -1
+}
+
+extra_pkg_file() {  # LABEL -> the extra package's tarball current on CRAN at the date of its R
+    curl -fsSL "$cran/Archive/$extra_pkg/" "$cran/" |
+        grep -o -E ">${extra_pkg}_[0-9.-]+\\.tar\\.gz</a> +[0-9-]+" | sed -E 's/^>//; s#</a> +# #' |
+        awk -v d="$(source_date "$1")" '$2 <= d' | sort -k2 | tail -1 | cut -d' ' -f1
+}
+
+resolve() {  # VERSION -> label; its tarball is then $(tarball <label>)
+    [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "a Mac measures GNU R releases (4.5.2), not $1" >&2; exit 2; }
+    [ -s "$(tarball "$1")" ] ||
+        curl -fsSL -o "$(tarball "$1")" "https://cloud.r-project.org/src/base/R-${1%%.*}/R-$1.tar.gz"
+    echo "$1"
+}
+
+flags_env() { speedr build-env --os macos "$(source_version "$1")"; }
+
+toolchain() {  # what builds R here: the compilers, the SDK and CRAN's libraries
+    {
+        clang --version | head -1; /opt/gfortran/bin/gfortran --version | head -1
+        echo "SDK $(xcrun --show-sdk-version)"; ls /opt/R/arm64/lib
+    } | shasum -a 256 | cut -c1-64
+}
+
+build_id() {  # LABEL -> id (source, settings, recipe, package, toolchain)
+    local recipe
+    recipe=$(cat "$repo/build/build-r-macos.sh" | shasum -a 256 | cut -c1-16)
+    flags_env "$1" | "$repo/.venv/bin/python" -c '
+import sys
+from speedr.ids import build_id
+source, toolchain, package, layouts, recipe = sys.argv[1:]
+flags = dict(line.rstrip("\n").split("=", 1) for line in sys.stdin)
+flags["configure"] = "CRAN macOS (build/build-r-macos.sh)"
+flags["packages"] = package
+flags["layouts"] = layouts
+flags["recipe"] = recipe
+print(build_id("gnur", source, "default", flags, toolchain))' \
+        "$(shasum -a 256 "$(tarball "$1")" | cut -d' ' -f1)" "$(toolchain)" \
+        "$(extra_pkg_file "$1")" "$layouts" "$recipe"
+}
+
+r_of() {  # ID PAD -> R at that layout
+    if [ "$2" = 0 ]; then echo "$work/r/$1/R.framework/Resources/bin/R"
+    else echo "$work/r/$1/layout/$2/R.framework/Resources/bin/R"; fi
+}
+
+bench() {  # timing.py ARGS... (setup() caches inputs in the benchmarks' data/: start without them)
+    find "$repo/.venv" -path '*/rbench/benchmarks/*/data' -prune -exec rm -rf {} +
+    (cd "$repo" && OMP_NUM_THREADS=1 .venv/bin/python drivers/timing.py --no-progress "$@")
+}
+
+machine() {
+    [ -n "${SPEEDR_MACHINE:-}" ] || { echo "no machine: set SPEEDR_MACHINE (machines/<name>.toml)" >&2; exit 2; }
+    echo "$SPEEDR_MACHINE"
+}
+
+sentinel() {  # MACHINE DIR -> DIR/sentinel.json; exit status 3: failed
+    local version include runs iterations warmups id rc=0
+    eval "$(speedr sentinel --plan)"
+    id=$(build_id "$(resolve "$version")")
+    [ -x "$(r_of "$id" 0)" ] || "$0" build "$version" >&2
+    bench --R "$(r_of "$id" 0)" --include "$include" --runs "$runs" --iterations "$iterations" \
+        --warmups "$warmups" --json "$2/sentinel-timing.json" --dir "$2/sentinel-exec" >/dev/null || true
+    speedr sentinel "$2/sentinel-timing.json" "$1" > "$2/sentinel.json" || rc=$?
+    echo "sentinel: $(tr -d '\n ' < "$2/sentinel.json" | grep -o '"deviation":[^,]*,"status":"[a-z]*"')"
+    return $rc
+}
+
+cmd=${1:-}; shift || true
+case $cmd in
+resolve)
+    resolve "$1"
+    ;;
+id)
+    build_id "$1"
+    ;;
+build)
+    l=$(resolve "$1"); id=$(build_id "$l"); prefix=$work/r/$id
+    if [ -x "$(r_of "$id" 0)" ]; then echo "R $l: cached build $id"; exit 0; fi
+    echo "R $l: building $id"
+    pkg=$(extra_pkg_file "$l")
+    [ -s "$work/src/$pkg" ] || curl -fsL -o "$work/src/$pkg" "$cran/$pkg" ||
+        curl -fsSL -o "$work/src/$pkg" "$cran/Archive/$extra_pkg/$pkg"
+    flags_env "$l" > "$work/flags-$l.env"
+    rm -rf "$prefix"
+    if ! (set -a; . "$work/flags-$l.env"; set +a; SPEEDR_LAYOUTS=$layouts \
+            "$repo/build/build-r-macos.sh" "$(tarball "$l")" "$prefix" "$work/src/$pkg") > "$work/build-$l.log" 2>&1; then
+        echo "R $l: build failed, see $work/build-$l.log"; rm -rf "$prefix"; exit 1
+    fi
+    {
+        echo "source=$l"; echo "version=$(source_version "$l")"; echo "date=$(source_date "$l")"
+        echo "id=$id"; echo "package=$pkg"; echo "configure=CRAN macOS (build/build-r-macos.sh)"
+        echo "toolchain=$(toolchain)"; echo "compiler=$(clang --version | head -1)"
+        cat "$work/flags-$l.env"
+    } > "$prefix/speedr-build.env"
+    echo "R $l: built $id"
+    ;;
+sentinel)
+    out=$work/sentinel/$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$out"
+    sentinel "$(machine)" "$out" && echo "$out/sentinel.json"
+    ;;
+run)
+    l=$(resolve "$1"); shift
+    machine=$(machine); id=$(build_id "$l")
+    [ -x "$(r_of "$id" 0)" ] || { echo "R $l: no build $id; run '$0 build $l' first"; exit 1; }
+    run_id=$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 3)
+    out=$work/results/$l/$run_id; mkdir -p "$out"
+    cp "$work/r/$id/speedr-build.env" "$out/"
+    started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    boot=$(sysctl -n kern.boottime | sed -E 's/.*sec = ([0-9]+).*/\1/')
+    uptime=$(( $(date +%s) - boot ))
+    echo "R $l (build $id) on $machine: run $run_id, macOS $(sw_vers -productVersion)"
+
+    rc=0; sentinel "$machine" "$out" || rc=$?
+    [ "$rc" = 0 ] || { echo "results: $out"; exit "$rc"; }
+
+    # one pass of the suite per layout, one process per benchmark in each
+    rc=0; k=0
+    for pad in $layouts; do
+        k=$((k + 1))
+        bench --R "$(r_of "$id" "$pad")" --runs 1 --json "$out/timing-$k.json" --csv "$out/timing-$k.csv" \
+            --dir "$out/exec-$k" "$@" || rc=$?
+    done
+    speedr merge-passes "$out"/timing-[0-9]*.json > "$out/timing.json" || rc=1
+    {
+        echo "run_id=$run_id"; echo "label=$l"; echo "machine=$machine"; echo "node=${SPEEDR_NODE:-$(hostname -s)}"
+        echo "job=${SPEEDR_JOB:-}"; echo "config=default"
+        echo "methodology=$(speedr methodology --current)"
+        echo "started=$started"; echo "finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "exit=$rc"
+        echo "kernel=Darwin $(uname -r)"; echo "cmdline="
+        echo "os_release=macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion))"
+        echo "boot_id=$(sysctl -n kern.bootsessionuuid)"; echo "uptime_s=$uptime"
+        echo "cpuset="; echo "aslr=1"
+        echo "source_sha256=$(shasum -a 256 "$(tarball "$l")" | cut -d' ' -f1)"
+        echo "speedr=${SPEEDR_COMMIT:-}"
+        speedr suite | awk '{ print $1 "=" $2 }'
+        echo "layouts=$layouts"
+    } > "$out/run.env.new"
+    echo "results: $out"
+    exit $rc
+    ;;
+*) echo "usage: $0 resolve VERSION | id|build LABEL | sentinel | run LABEL [timing args]" >&2; exit 2 ;;
+esac

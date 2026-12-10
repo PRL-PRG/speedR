@@ -1,5 +1,6 @@
-"""How every R version is built (build/settings.toml): the build environment of
-one version is the settings of the rules whose range contains it, in order.
+"""How every R version is built (build/settings.toml; on macOS
+build/settings-macos.toml): the build environment of one version is the
+settings of the rules whose range contains it, in order.
 
 A version is what a source tree's VERSION file declares, e.g. "4.6.2" or
 "4.7.0 Under development (unstable)"; only its number counts, so a snapshot of
@@ -12,8 +13,9 @@ from pathlib import Path
 from . import REPO_ROOT
 
 SETTINGS_FILE = REPO_ROOT / "build" / "settings.toml"
+MACOS_SETTINGS_FILE = REPO_ROOT / "build" / "settings-macos.toml"
 COMPILERS = {"cc": "gcc", "cxx": "g++", "fc": "gfortran"}
-KEYS = {"why", "from", "until", "configure", *COMPILERS}
+KEYS = {"why", "from", "until", "configure", "env", *COMPILERS}
 
 
 class BuildError(ValueError):
@@ -35,15 +37,27 @@ def rules(path: Path = SETTINGS_FILE) -> list[dict]:
     return rs
 
 
+def applying(version: str, path: Path) -> list[dict]:
+    v = key(version)
+    return [r for r in rules(path)
+            if not (("from" in r and v < key(r["from"])) or ("until" in r and v > key(r["until"])))]
+
+
+def macos_environment(version: str, path: Path = MACOS_SETTINGS_FILE) -> dict[str, str]:
+    """This version's build environment on macOS (the compilers are CRAN's,
+    build/build-r-macos.sh): later rules override earlier ones."""
+    out: dict[str, str] = {}
+    for r in applying(version, path):
+        out |= r.get("env", {})
+    return out
+
+
 def environment(version: str, path: Path = SETTINGS_FILE) -> dict[str, str]:
     """The compilers (CC CXX FC F77) with this version's options, and its
     configure answers."""
-    v = key(version)
     opts: dict[str, list[str]] = {k: [] for k in COMPILERS}
     answers: dict[str, str] = {}
-    for r in rules(path):
-        if ("from" in r and v < key(r["from"])) or ("until" in r and v > key(r["until"])):
-            continue
+    for r in applying(version, path):
         for k in COMPILERS:
             if k in r:
                 opts[k].append(r[k])
