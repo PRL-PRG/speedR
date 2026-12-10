@@ -25,6 +25,8 @@ source("R/site.R")
 m <- REF_MACHINE
 pr <- merge(D$profiles, D$runs[, c("run", "machine", "version", "kind", "config", "date")], by = "run")
 pr <- pr[pr$kind == "release", ]
+# the machines with profiles (macOS has no profile pass)
+pm <- D$machines$machine[D$machines$machine %in% pr$machine]
 latest_run <- function(mm) {
   r <- D$runs[D$runs$machine == mm & D$runs$kind == "release" & D$runs$config == "default", ]
   r[which.max(r$date), ]
@@ -44,7 +46,7 @@ suite_share <- function(mm) {
 div(class = "rs-card",
   div(class = "rs-card-title", "Across releases, whole corpus"),
   div(class = "rs-card-sub", "Mean over benchmarks, so long benchmarks do not dominate."),
-  machine_tabs(D$machines$machine, suite_share)
+  machine_tabs(pm, suite_share)
 )
 ```
 
@@ -74,7 +76,7 @@ heat <- function(mm) {
 div(class = "rs-card",
   div(class = "rs-card-title", "Every benchmark, every category (latest release)"),
   div(class = "rs-card-sub", "Darker: larger share. Saturates at 80%."),
-  machine_tabs(D$machines$machine, heat)
+  machine_tabs(pm, heat)
 )
 ```
 

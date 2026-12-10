@@ -42,7 +42,8 @@ status <- function(kind) {
     suspect   = span(class = "rs-status rs-status-warning", "⚠ suspect session"),
     pending   = span(class = "rs-status rs-status-neutral", "◌ not final yet"),
     validated = span(class = "rs-status rs-status-good", "✓ validated"),
-    experimental = span(class = "rs-status rs-status-warning", "⚠ experimental")
+    experimental = span(class = "rs-status rs-status-warning", "⚠ experimental"),
+    none      = span(class = "rs-status rs-status-neutral", "— none")
   )
 }
 
@@ -53,7 +54,7 @@ machine_label <- function(m) {
 
 machine_badge <- function(m) {
   r <- D$machines[D$machines$machine == m, ]
-  if (r$profiles == "validated") NULL
+  if (r$profiles != "experimental") NULL   # validated, or none (no profile pass)
   else badge("experimental profiles", "experimental",
              title = paste("Profiles from", r$profiler, "are not yet validated against perf"))
 }
