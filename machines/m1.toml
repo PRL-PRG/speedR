@@ -15,5 +15,11 @@ track_devel = false
 wake = "always-on"
 
 # Reference times (ms) of the sentinel benchmarks under R 4.5.2 as built here
-# (layout 0). Empty: not calibrated, every run passes.
+# (layout 0, build 8753d17c864fe30a): medians of 7 runs, 2026-12-10, after the
+# build and 5 minutes' rest (spread under 3%). Empty: not calibrated, every run
+# passes.
 [sentinel]
+"areWeFast/bounce" = 606.0
+"shootout/nbody/nbody" = 437.2
+"mathkernel/DoubleVecAdd-T1" = 822.3
+"R-benchmark-25/Programmation/att3_1" = 544.4
