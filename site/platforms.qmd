@@ -45,17 +45,18 @@ div(class = "rs-card",
 ```{r}
 #| eval: !expr HAS_PROFILES
 latest <- do.call(rbind, lapply(ms$machine, function(mm) {
-  r <- rel[rel$machine == mm, ]
+  # its newest profiled release (none on macOS and Windows: no profile pass)
+  r <- rel[rel$machine == mm & rel$run %in% D$profiles$run, ]
+  if (nrow(r) == 0) return(NULL)
   lr <- r[which.max(r$date), ]
   pr <- D$profiles[D$profiles$run == lr$run, ]
-  if (nrow(pr) == 0) return(NULL)   # a machine without profiles (macOS: no profile pass)
   g <- aggregate(share ~ benchmark + group, data = pr, FUN = sum)
   g <- aggregate(share ~ group, data = g, FUN = mean)
   g$machine <- paste0(machine_label(mm), if (ms$profiles[ms$machine == mm] != "validated") " ⚠" else "")
   g
 }))
-div(class = "rs-card",
-  div(class = "rs-card-title", "Where the time goes, by platform (latest release)"),
+if (is.null(latest)) not_yet("No profiled release yet.") else div(class = "rs-card",
+  div(class = "rs-card-title", "Where the time goes, by platform (latest profiled release)"),
   div(class = "rs-card-sub", "Mean share over benchmarks. ⚠ profiler not yet validated."),
   plot_group_stack(latest, "machine", height = 260, horizontal = TRUE)
 )
