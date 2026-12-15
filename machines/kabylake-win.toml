@@ -16,6 +16,12 @@ profiles = "none"
 track_devel = false           # releases only, for now
 wake = "wol"                  # Slurm wakes the box, then restarts it into Windows
 
-# Reference times (ms) of the sentinel benchmarks under R 4.5.2 as built here.
-# Empty: not calibrated, every run passes.
+# Reference times (ms) of the sentinel benchmarks under R 4.5.2 as built here
+# (layout 0, build 1d2191d8c14e59da): medians of 7 runs, 2026-12-15, right
+# after the build (spread 0.2%, nbody 2%). Empty: not calibrated, every run
+# passes.
 [sentinel]
+"areWeFast/bounce" = 1058.1
+"shootout/nbody/nbody" = 818.4
+"mathkernel/DoubleVecAdd-T1" = 1042.2
+"R-benchmark-25/Programmation/att3_1" = 3667.3
