@@ -18,7 +18,9 @@
 # checkout ~speedr/speedr on the node. Job output: ~speedr/speedr-work/slurm-<job>.out;
 # a run's results end up in the controller's spool (/srv/speedr/spool).
 set -euo pipefail
-[ "$(id -un)" = speedr ] || exec sudo -n -u speedr -H "$0" "$@"
+# (sudo starts with a clean environment: the partition passed on by name)
+[ "$(id -un)" = speedr ] ||
+    exec sudo -n ${SPEEDR_PARTITION:+--preserve-env=SPEEDR_PARTITION} -u speedr -H "$0" "$@"
 partition=${SPEEDR_PARTITION:-kabylake}
 node=$HOME/speedr/node/speedr-node   # the same path on the node
 # a Mac's and a Windows node's jobs run here, on the controller, and work on the
