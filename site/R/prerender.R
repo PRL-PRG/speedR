@@ -1,6 +1,6 @@
 # Quarto pre-render step (runs from the project root):
 #   1. make sure there is data (generate the mock if rendering without results),
-#   2. refresh the Ubuntu LTS table that picks the baseline release,
+#   2. refresh the Ubuntu LTS table that marks the releases Ubuntu ships,
 #   3. build the cache every page reads,
 #   4. write the generated head/banner includes,
 #   5. write one stub page per benchmark.
@@ -16,14 +16,14 @@ if (is_mock() && !file.exists(file.path("data", "mock", "samples.csv"))) {
   generate_mock("data/mock")
 }
 
-# the baseline follows the newest Ubuntu LTS; refresh before the cache is built
 lts <- update_ubuntu_lts(file.path("data", "ubuntu-lts.csv"))
-message("pre-render: baseline R ", lts$r[nrow(lts)], " (Ubuntu ", lts$ubuntu[nrow(lts)], " LTS)")
+message("pre-render: newest Ubuntu LTS ", lts$ubuntu[nrow(lts)], " ships R ", lts$r[nrow(lts)])
 
 dir.create(file.path("data", "_cache"), showWarnings = FALSE, recursive = TRUE)
 message("pre-render: building cache from ", results_dir())
 build_cache()
 d <- readRDS(cache_path())
+message("pre-render: baseline R ", d$baseline_version)
 
 writeLines(c(
   "<script>",

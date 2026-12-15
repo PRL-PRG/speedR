@@ -58,7 +58,7 @@ Related repositories:
 
 Speedups are only computed between runs **on the same machine** (a set of
 identical boxes, checked against each other by the probe and the sentinel). The baseline
-(1×) is the R version shipped in the newest Ubuntu LTS. The details are in
+(1×) is the newest R release. The details are in
 [the guidelines](docs/guidelines.md) and on the dashboard's Methodology page.
 
 ## Running it

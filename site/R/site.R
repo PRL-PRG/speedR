@@ -14,6 +14,7 @@ knitr::opts_chunk$set(echo = FALSE, warning = FALSE, message = FALSE)
 
 D <- site_data()
 REF_MACHINE <- D$machines$machine[1]
+BASELINE_VERSION <- D$baseline_version
 METHODOLOGY <- D$methodology
 METHODOLOGY_VERSIONS <- D$methodology_versions
 

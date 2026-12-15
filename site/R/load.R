@@ -73,8 +73,9 @@ build_cache <- function() {
 
   est <- estimate_runs(samples)
 
-  # per-machine baselines and release timelines
-  base <- lapply(machines$machine, function(m) baseline_run(runs, m))
+  # per-machine baselines (the newest release) and release timelines
+  base_v <- newest_release(runs)
+  base <- lapply(machines$machine, function(m) baseline_run(runs, m, base_v))
   names(base) <- machines$machine
   rel_tl <- do.call(rbind, lapply(machines$machine, function(m) {
     r <- runs[runs$machine == m & runs$kind == "release" & runs$config == "default", ]
@@ -123,7 +124,7 @@ unattributed,Unattributed", stringsAsFactors = FALSE)
     generated = Sys.time(), mock = is_mock(),
     methodology = meth, methodology_versions = methodology_versions(),
     runs = runs, machines = machines, benchmarks = benchmarks, events = events,
-    est = est, baselines = base, release_timeline = rel_tl, suite_timeline = suite_tl,
+    est = est, baseline_version = base_v, baselines = base, release_timeline = rel_tl, suite_timeline = suite_tl,
     devel_timeline = devel_tl, changes = changes, profiles = profiles
   ), cache_path())
 }

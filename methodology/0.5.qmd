@@ -260,15 +260,17 @@ compiles them through the FIŘ intermediate representation to C.
 - A **speedup** is *time(A) / time(B)*: above 1× means B is faster. Speedups
   are only ever computed between runs on the **same machine** and under the
   **same methodology version**.
-- The **baseline** (1×) is the R version shipped in the **newest Ubuntu LTS**,
-  currently R `r BASELINE_VERSION` in Ubuntu `r UBUNTU_LTS$ubuntu[nrow(UBUNTU_LTS)]`:
-  the R most Linux users get without adding CRAN's repository. The table of
-  which R each LTS ships (`r paste0(UBUNTU_LTS$r, " in ", UBUNTU_LTS$ubuntu, collapse = ", ")`)
-  is kept in `data/ubuntu-lts.csv`. Every build checks Ubuntu's release list
-  for a newer LTS and reads the `r-base` version it shipped from Launchpad, so
-  when a new LTS is released every speedup on the site is **rescaled to its R**
-  at the next build. A machine that has not measured that release uses its oldest
-  measured release instead.
+- The **baseline** (1×) is the **newest R release** measured, currently R
+  `r BASELINE_VERSION`, the same on every operating system. When a new release
+  is measured, every speedup on the site is **rescaled to it** at the next
+  build. A machine that has not measured it yet uses its own newest release
+  instead.
+- The releases shipped in an **Ubuntu LTS**, the R most Linux users get
+  without adding CRAN's repository, are marked ◆
+  (`r paste0(UBUNTU_LTS$r, " in ", UBUNTU_LTS$ubuntu, collapse = ", ")`). The
+  table is kept in `data/ubuntu-lts.csv`; every build checks Ubuntu's release
+  list for a newer LTS and reads the `r-base` version it shipped from
+  Launchpad.
 - Suite-level numbers are **geometric means** over the benchmarks that every
   compared run could execute. The count is always shown, because old releases
   cannot run benchmarks that need newer R.
