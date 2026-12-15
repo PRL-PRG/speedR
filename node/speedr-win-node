@@ -106,15 +106,20 @@ toolchain() {  # what builds R here: Rtools (GCC and its libraries), Tcl/Tk, the
     } | sha256sum | cut -c1-64
 }
 
-build_id() {  # LABEL -> id (source, recipe, package, toolchain)
+# this version's settings (build/settings-windows.toml): its environment and
+# what its source tree gets added (append:FILE=...)
+flags_env() { speedr build-env --os windows "$(source_version "$1")"; }
+
+build_id() {  # LABEL -> id (source, settings, recipe, package, toolchain)
     local recipe
     recipe=$(sha256sum < "$repo/build/build-r-windows.sh" | cut -c1-16)
-    "$repo/.venv/Scripts/python.exe" -c '
+    flags_env "$1" | "$repo/.venv/Scripts/python.exe" -c '
 import sys
 from speedr.ids import build_id
 source, toolchain, package, layouts, recipe = sys.argv[1:]
-flags = {"configure": "CRAN Windows (build/build-r-windows.sh)", "packages": package,
-         "layouts": layouts, "recipe": recipe}
+flags = dict(line.rstrip("\n").split("=", 1) for line in sys.stdin)
+flags |= {"configure": "CRAN Windows (build/build-r-windows.sh)", "packages": package,
+          "layouts": layouts, "recipe": recipe}
 print(build_id("gnur", source, "default", flags, toolchain))' \
         "$(sha256sum "$(tarball "$1")" | cut -d' ' -f1)" "$(toolchain)" \
         "$(extra_pkg_file "$1")" "$layouts" "$recipe" | tr -d '\r'
@@ -179,15 +184,24 @@ build)
     pkg=$(extra_pkg_file "$l")
     [ -s "$work/src/$pkg" ] || curl -fsL -o "$work/src/$pkg" "$cran/$pkg" ||
         curl -fsSL -o "$work/src/$pkg" "$cran/Archive/$extra_pkg/$pkg"
+    flags_env "$l" > "$work/flags-$l.env"
+    src=$(tarball "$l")
+    if grep -q '^append:' "$work/flags-$l.env"; then
+        src=$work/src/R-$l-appended.tar.gz
+        speedr build-source "$(source_version "$l")" "$(cygpath -w "$(tarball "$l")")" "$(cygpath -w "$src")"
+    fi
     rm -rf "$prefix"
-    if ! SPEEDR_LAYOUTS=$layouts "$repo/build/build-r-windows.sh" "$(tarball "$l")" "$prefix" \
-            "$work/src/$pkg" > "$work/build-$l.log" 2>&1; then
+    # (the values have spaces and quotes: exported one line at a time)
+    if ! (while IFS= read -r kv; do case $kv in append:*) ;; *) export "$kv" ;; esac; done < "$work/flags-$l.env"
+          SPEEDR_LAYOUTS=$layouts "$repo/build/build-r-windows.sh" "$src" "$prefix" \
+            "$work/src/$pkg") > "$work/build-$l.log" 2>&1; then
         echo "R $l: build failed, see $work/build-$l.log"; tail -20 "$work/build-$l.log"; rm -rf "$prefix"; exit 1
     fi
     {
         echo "source=$l"; echo "version=$(source_version "$l")"; echo "date=$(source_date "$l")"
         echo "id=$id"; echo "package=$pkg"; echo "configure=CRAN Windows (build/build-r-windows.sh)"
         echo "toolchain=$(toolchain)"; echo "compiler=$(/x86_64-w64-mingw32.static.posix/bin/gcc --version | head -1)"
+        cat "$work/flags-$l.env"
     } > "$prefix/speedr-build.env"
     echo "R $l: built $id"
     ;;

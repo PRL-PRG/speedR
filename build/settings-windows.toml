@@ -1,0 +1,23 @@
+# How every R version is built on Windows (speedr/build.py, `speedr build-env
+# --os windows`): with Rtools45, CRAN's way (build/build-r-windows.sh), and
+# what varies by version. Rules as in settings.toml (`from`/`until`
+# inclusive, compared with the version a source tree declares). A rule's `env`
+# is the build's environment: make takes it for a variable the makefiles set
+# only if it is unset (`?=`). Its `append` adds lines to files of the source
+# tree (node/speedr-win-node builds from a copy of the tarball): in a makefile
+# a later assignment wins.
+#
+# R before 4.2 does not build with Rtools45: it needs Rtools40's C runtime
+# (MSVCRT); R builds with UCRT since 4.2.
+
+[[rule]]
+why = """R 4.4 and older list the static libraries their curl and bitmap
+devices link for the Rtools they were released with; Rtools45's libcurl also
+needs secur32, nghttp2, psl and brotli, its libtiff Lerc and deflate. They get
+them as R 4.5 does with Rtools45, from its pkg-config
+(src/gnuwin32/MkRules.rules, grDevices' Makefile.win); make expands the values
+when it uses them. Only what is linked changes. (`make all` builds no cairo
+devices, so their lists are left as they are.)"""
+until = "4.4.99"
+env = { CURL_LIBS = "$(shell pkg-config --libs libcurl)" }
+append = { "src/library/grDevices/src/Makefile.win" = "PKG_LIBS = -lRgraphapp $(shell pkg-config --libs libpng libjpeg libtiff-4 zlib)" }
