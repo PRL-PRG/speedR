@@ -19,8 +19,13 @@ smoke() {  # R_HOME: R runs, the packages the suite needs load; where Rf_eval is
     local R=$1/bin/x64/Rterm.exe
     "$R" --slave --vanilla -e 'x <- sum(sapply(1:1e5, function(i) i %% 7)); stopifnot(x == 300000); cat("R runs\n")'
     "$R" --slave --vanilla -e 'for (p in c("MASS", "Matrix")) { library(p, character.only = TRUE); cat(p, format(packageVersion(p)), "loads\n") }'
-    # R.dll is stripped: Rf_eval's address from its exports
-    echo "speedr: layout $2: Rf_eval at $(objdump -p "$1/bin/x64/R.dll" | awk '$NF == "Rf_eval" { print $(NF-1); exit }')"
+    # R.dll is stripped: Rf_eval's address from its exports (the name table
+    # gives its index into the address table)
+    echo "speedr: layout $2: Rf_eval at $(objdump -p "$1/bin/x64/R.dll" | awk '
+        /^Export Address Table --/ { e = 1; next }
+        /^\[Ordinal\/Name Pointer\] Table/ { e = 0; n = 1; next }
+        e && /Export RVA/ { gsub(/[][]/, " "); rva[$1] = $4 }
+        n && $NF == "Rf_eval" { print rva[strtonum("0x" $(NF-1))]; exit }')"
 }
 
 aslr_free() {  # DLL: its DllCharacteristics have no DYNAMIC_BASE, HIGH_ENTROPY_VA

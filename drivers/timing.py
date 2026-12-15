@@ -11,7 +11,7 @@ from pathlib import Path
 
 import common
 import rbench as rb
-from bench import Context, Params, Thermal
+from bench import Context, Hook, Params, Thermal
 
 # r-benchmarks' own defaults are 3 runs x 5 iterations, 2 of them warm-up.
 # On the nodes each of the 4 processes runs R linked at another code layout:
@@ -35,6 +35,8 @@ class TimingParams(rb.RbenchHarnessParams):
         "help": "Count each iteration's instructions and cycles (the harness's RBENCH_COUNTERS; "
                 "Linux: user space, macOS: user and kernel; Windows has none). "
                 "Without them: --no-counters."})
+    high_priority: bool = field(default=False, metadata={
+        "help": "Windows: run at High priority, and so R (bench passes the priority class on)."})
     record_failures: bool = field(default=False, metadata={
         "help": "Exit 0 when benchmarks fail: their failures are the result (an implementation "
                 "that cannot run them), not the pass's. Without it, as bench: 1."})
@@ -70,6 +72,24 @@ def command(ctx: Context[Params]) -> list[str]:
     return common.r_command(p.R, rb.BENCHMARKS_FOLDER / "harness.R", args)
 
 
+class HighPriority(Hook):
+    """The driver at High priority, on Windows, when asked (--high-priority).
+    `start /high` cannot do it: the environment's python.exe is a launcher, and
+    the interpreter it starts runs at Normal."""
+
+    def __init__(self, on: bool) -> None:
+        self.on = on
+
+    def setup(self, benchmark) -> None:
+        if self.on and sys.platform == "win32":
+            import ctypes
+            from ctypes import wintypes
+            k = ctypes.WinDLL("kernel32")
+            k.GetCurrentProcess.restype = wintypes.HANDLE
+            k.SetPriorityClass.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            k.SetPriorityClass(k.GetCurrentProcess(), 0x80)   # HIGH_PRIORITY_CLASS
+
+
 # CPU temperature and throttling around every execution: samples cpu_temp_max
 # and cpu_throttle, flagged `suspect` when the CPU throttled or ran near its limit
 THERMAL = Thermal()
@@ -79,6 +99,7 @@ APP = (
     .with_command(command, override=True)
     .with_filter(common.kept)
     .with_env(lambda ctx: run_env(ctx.params))
+    .with_hook(lambda ctx: HighPriority(ctx.params.high_priority))
     .with_hook(THERMAL)
     .with_metric(THERMAL)
 )

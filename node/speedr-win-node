@@ -69,6 +69,9 @@ setup() {
     (cd "$repo" && uv sync -q --frozen --no-dev)
 }
 
+# CRAN's tarballs carry macOS' extended attributes, which GNU tar warns about
+tar() { command tar --warning=no-unknown-keyword "$@"; }
+
 tarball_file() {  # TARBALL NAME -> first line of the top-level file NAME
     local m; m=$(tar -tzf "$1" | awk -v n="$2" '$0 ~ "^[^/]+/" n "$" && !f { print; f = 1 }')
     [ -n "$m" ] || return 0
@@ -121,13 +124,19 @@ r_home() {  # ID PAD -> R's home at that layout
     if [ "$2" = 0 ]; then echo "$work/r/$1"; else echo "$work/r/$1/layout/$2"; fi
 }
 
+cmd_word() {  # WORD (no spaces) -> as cmd reads it back: its special characters escaped
+    local w=${1//^/^^}; w=${w//|/^|}; w=${w//&/^&}; w=${w//</^<}; w=${w//>/^>}; echo "$w"
+}
+
 bench() {  # R_HOME timing.py ARGS... (setup() caches inputs in the benchmarks' data/: start without them)
-    local home=$1; shift
+    local home=$1 a args=(); shift
     find "$repo/.venv" -path '*/rbench/benchmarks/*/data' -prune -exec rm -rf {} +
-    # pinned and at High priority: `start` sets both for the driver, R inherits them
-    (cd "$repo" && OMP_NUM_THREADS=1 cmd //c start //b //wait //affinity "$(printf %x $((1 << cpu)))" //high \
-        "$(cygpath -w .venv/Scripts/python.exe)" drivers/timing.py --no-progress \
-        --R "$(cygpath -m "$home/bin/x64/Rterm.exe")" --library-path "$(cygpath -m "$home/library")" "$@")
+    for a in "$@"; do args+=("$(cmd_word "$a")"); done   # the sentinel's --include is a|b|...
+    # pinned (`start /affinity`) and at High priority (the driver's own): R
+    # inherits both from the driver
+    (cd "$repo" && OMP_NUM_THREADS=1 cmd //c start //b //wait //affinity "$(printf %x $((1 << cpu)))" \
+        "$(cygpath -w .venv/Scripts/python.exe)" drivers/timing.py --no-progress --high-priority \
+        --R "$(cygpath -m "$home/bin/x64/Rterm.exe")" --library-path "$(cygpath -m "$home/library")" "${args[@]}")
 }
 
 machine() {
@@ -148,7 +157,7 @@ sentinel() {  # MACHINE DIR -> DIR/sentinel.json; exit status 3: failed
     return $rc
 }
 
-os_info() {  # NAME -> one line about Windows (PowerShell: the registry, CIM)
+os_info() {  # POWERSHELL -> one line about Windows (the registry, .NET)
     powershell -NoProfile -Command "$1" | tr -d '\r'
 }
 
@@ -197,8 +206,10 @@ run)
     out=$work/results/$l/$run_id; mkdir -p "$out"
     cp "$work/r/$id/speedr-build.env" "$out/"
     started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-    boot=$(os_info '[int64]((Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime() - [datetime]"1970-01-01").TotalSeconds')
-    uptime=$(( $(date +%s) - boot ))
+    # Python's monotonic clock is Windows' time since boot (GetTickCount64; WMI,
+    # which knows the boot time, is for administrators)
+    uptime=$("$repo/.venv/Scripts/python.exe" -c 'import time; print(int(time.monotonic()))' | tr -d '\r')
+    boot=$(( $(date +%s) - uptime ))
     os=$(os_info '$v = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"; "$($v.ProductName) $($v.DisplayVersion) (build $($v.CurrentBuild).$($v.UBR))"')
     echo "R $l (build $id) on $machine: run $run_id, $os"
 
@@ -220,7 +231,7 @@ run)
         echo "started=$started"; echo "finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "exit=$rc"
         echo "kernel=Windows NT $(os_info '[Environment]::OSVersion.Version.ToString()')"; echo "cmdline="
         echo "os_release=$os"
-        # Windows has no boot id: its boot time stands for it
+        # Windows has no boot id: its boot time stands for it (to a second or so)
         echo "boot_id=windows-boot-$boot"; echo "uptime_s=$uptime"
         # R's own images are linked without ASLR; Windows' DLLs and the heap are not
         echo "cpuset=$cpu"; echo "aslr=1"

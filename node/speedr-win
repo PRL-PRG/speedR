@@ -57,9 +57,11 @@ run)
     [ -n "$out" ] || exit 1
     # into the spool as <label>/<run_id>/, the probe added, run.env last:
     # the controller ingests a run once it has arrived
-    run=${out#*/results/}; dest=$spool/$run; mkdir -p "$dest"
+    run=${out#*/results/}; dest=$spool/$run
     on_win pack "$run"
     scp -q -S "$win" win:speedr-work/results.tgz "$tmp/results.tgz"
+    tar -tzf "$tmp/results.tgz" | grep -x ./run.env.new > /dev/null || { echo "the run ended early: nothing spooled"; exit 1; }
+    mkdir -p "$dest"
     tar -xzf "$tmp/results.tgz" -C "$dest" --exclude=./run.env.new
     [ -r "$probe" ] && cp "$probe" "$dest/probe.json"
     tar -xzf "$tmp/results.tgz" -C "$dest" ./run.env.new
