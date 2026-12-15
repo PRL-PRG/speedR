@@ -57,5 +57,5 @@ rs_table(
 
 ::: {.rs-notes}
 - `r nrow(D$benchmarks)` benchmarks, `r n <- length(unique(D$runs$version[D$runs$kind == "release"])); paste(n, ngettext(n, "R release", "R releases"))``r if (HAS_DEVEL) " and every night of R-devel" else ""`, on dedicated machines.
-- 1× is **R `r base_v`**, the R in `r lts_name(base_v)` LTS, on the same machine. The geometric mean uses only benchmarks every release can run. [Methodology](methodology.qmd)
+- 1× is **R `r base_v`**, `r if (base_v == BASELINE_VERSION) "the newest release" else "the newest release measured there"`, on the same machine. The geometric mean uses only benchmarks every release can run. [Methodology](methodology.qmd)
 :::

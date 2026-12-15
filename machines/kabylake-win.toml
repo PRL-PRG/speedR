@@ -1,0 +1,27 @@
+# The Intel Core i7-7700K box prl-prg-bench4 under Windows: Slurm partition
+# `kabylake-win` of the prlprg-bench cluster (Windows Server 2025 Standard,
+# Server Core, on the same disk as its Ubuntu; prlprg-bench-infra WINDOWS.md:
+# Slurm restarts the machine into Windows for its jobs). The same hardware and
+# BIOS settings as `kabylake`. R is built the way CRAN builds its Windows
+# installer (build/build-r-windows.sh) and runs natively; Slurm runs its jobs
+# on the controller, which works on the machine over ssh (node/speedr-win).
+name = "kabylake-win"
+os = "windows"
+arch = "x86_64"
+cpu = "Intel Core i7-7700K at a fixed 4.2 GHz (turbo and SMT off), 32 GB"
+cores = "3"                   # pinned (start /affinity), at High priority; not isolated
+runtime = "native"
+profiler = "none"             # the profile pass is perf's, Linux only
+profiles = "none"
+track_devel = false           # releases only, for now
+wake = "wol"                  # Slurm wakes the box, then restarts it into Windows
+
+# Reference times (ms) of the sentinel benchmarks under R 4.5.2 as built here
+# (layout 0, build 1d2191d8c14e59da): medians of 7 runs, 2026-12-15, right
+# after the build (spread 0.2%, nbody 2%). Empty: not calibrated, every run
+# passes.
+[sentinel]
+"areWeFast/bounce" = 1058.1
+"shootout/nbody/nbody" = 818.4
+"mathkernel/DoubleVecAdd-T1" = 1042.2
+"R-benchmark-25/Programmation/att3_1" = 3667.3

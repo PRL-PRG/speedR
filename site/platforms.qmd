@@ -9,10 +9,12 @@ source("R/site.R")
 ms <- D$machines
 rel <- D$runs[D$runs$kind == "release" & D$runs$config == "default", ]
 # plot the releases every machine has measured, relative to the site-wide
-# baseline (newest Ubuntu LTS R) if all machines have it, else the oldest of them
+# baseline (the newest release) if all machines have it, else the newest
+# release they all have
 start <- max(as.Date(vapply(ms$machine, function(mm) as.character(min(rel$date[rel$machine == mm])), "")))
-has_base <- vapply(ms$machine, function(mm) BASELINE_VERSION %in% rel$version[rel$machine == mm], TRUE)
-common_base <- if (all(has_base)) BASELINE_VERSION else rel$version[rel$date == start][1]
+common <- Reduce(intersect, lapply(ms$machine, function(mm) rel$version[rel$machine == mm]))
+common_base <- if (BASELINE_VERSION %in% common) BASELINE_VERSION else
+  if (length(common)) common[which.max(numeric_version(common))] else rel$version[rel$date == start][1]
 first_common <- rel$version[rel$date == start][1]
 tls <- do.call(rbind, lapply(ms$machine, function(mm) {
   r <- rel[rel$machine == mm & rel$date >= start, ]
@@ -43,17 +45,18 @@ div(class = "rs-card",
 ```{r}
 #| eval: !expr HAS_PROFILES
 latest <- do.call(rbind, lapply(ms$machine, function(mm) {
-  r <- rel[rel$machine == mm, ]
+  # its newest profiled release (none on macOS and Windows: no profile pass)
+  r <- rel[rel$machine == mm & rel$run %in% D$profiles$run, ]
+  if (nrow(r) == 0) return(NULL)
   lr <- r[which.max(r$date), ]
   pr <- D$profiles[D$profiles$run == lr$run, ]
-  if (nrow(pr) == 0) return(NULL)   # a machine without profiles (macOS: no profile pass)
   g <- aggregate(share ~ benchmark + group, data = pr, FUN = sum)
   g <- aggregate(share ~ group, data = g, FUN = mean)
   g$machine <- paste0(machine_label(mm), if (ms$profiles[ms$machine == mm] != "validated") " ⚠" else "")
   g
 }))
-div(class = "rs-card",
-  div(class = "rs-card-title", "Where the time goes, by platform (latest release)"),
+if (is.null(latest)) not_yet("No profiled release yet.") else div(class = "rs-card",
+  div(class = "rs-card-title", "Where the time goes, by platform (latest profiled release)"),
   div(class = "rs-card-sub", "Mean share over benchmarks. ⚠ profiler not yet validated."),
   plot_group_stack(latest, "machine", height = 260, horizontal = TRUE)
 )

@@ -58,7 +58,7 @@ Related repositories:
 
 Speedups are only computed between runs **on the same machine** (a set of
 identical boxes, checked against each other by the probe and the sentinel). The baseline
-(1×) is the R version shipped in the newest Ubuntu LTS. The details are in
+(1×) is the newest R release. The details are in
 [the guidelines](docs/guidelines.md) and on the dashboard's Methodology page.
 
 ## Running it
@@ -126,7 +126,7 @@ SPEEDR_RESULTS_ROOT=../../speedR-results ./render.sh       # real data, one site
 | 6 | nightly R-devel and change detection | |
 | 7 | backfill of 3.x releases | |
 | 8 | configurations: no-bytecode, LTO, GC variants, PGO | |
-| 9 | more platforms: Linux arm64, macOS, Windows | |
+| 9 | more platforms: Linux arm64, macOS, Windows | macOS and Windows: GNU R releases (methodology 0.5); nightly later |
 
 ## Contributing
 

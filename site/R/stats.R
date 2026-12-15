@@ -82,9 +82,9 @@ timeline <- function(est, runs_meta, baseline_run, subset = NULL) {
   do.call(rbind, out)
 }
 
-#' R as shipped in each Ubuntu LTS release (r-base in the release pocket).
-#' The newest one is the baseline: it is the R most Linux users get without
-#' adding CRAN's apt repository. The pre-render step (R/ubuntu.R) adds new LTS
+#' R as shipped in each Ubuntu LTS release (r-base in the release pocket):
+#' the releases most Linux users get without adding CRAN's apt repository,
+#' marked on release axes. The pre-render step (R/ubuntu.R) adds new LTS
 #' releases to data/ubuntu-lts.csv; this copy seeds that file.
 UBUNTU_LTS_FALLBACK <- data.frame(
   ubuntu = c("14.04", "16.04", "18.04", "20.04", "22.04", "24.04", "26.04"),
@@ -94,7 +94,6 @@ UBUNTU_LTS_FILE <- file.path(Sys.getenv("QUARTO_PROJECT_DIR", "."), "data", "ubu
 UBUNTU_LTS <- if (file.exists(UBUNTU_LTS_FILE)) {
   utils::read.csv(UBUNTU_LTS_FILE, stringsAsFactors = FALSE, colClasses = "character")
 } else UBUNTU_LTS_FALLBACK
-BASELINE_VERSION <- UBUNTU_LTS$r[nrow(UBUNTU_LTS)]
 
 is_lts <- function(version) version %in% UBUNTU_LTS$r
 
@@ -104,14 +103,20 @@ lts_name <- function(version) {
   ifelse(is.na(u), NA_character_, paste("Ubuntu", u))
 }
 
+#' The baseline release: the newest GNU R release measured.
+newest_release <- function(runs, config = "default") {
+  v <- unique(runs$version[runs$kind == "release" & runs$config == config])
+  v[which.max(numeric_version(v))]
+}
+
 #' The baseline run for a machine: the requested release if the machine has it,
-#' else the machine's earliest release.
-baseline_run <- function(runs, machine, version = BASELINE_VERSION, config = "default") {
+#' else the machine's newest release.
+baseline_run <- function(runs, machine, version, config = "default") {
   r <- runs[runs$machine == machine & runs$kind == "release" & runs$config == config, ]
   hit <- r$run[r$version == version]
   if (length(hit)) return(list(run = hit[1], version = version))
-  first <- r[order(r$date), ][1, ]
-  list(run = first$run, version = first$version)
+  last <- r[order(r$date, decreasing = TRUE), ][1, ]
+  list(run = last$run, version = last$version)
 }
 
 #' One row per flagged R-devel night: how many benchmarks moved which way,

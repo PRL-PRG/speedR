@@ -27,8 +27,9 @@ pr <- merge(D$profiles, D$runs[, c("run", "machine", "version", "kind", "config"
 pr <- pr[pr$kind == "release", ]
 # the machines with profiles (macOS has no profile pass)
 pm <- D$machines$machine[D$machines$machine %in% pr$machine]
-latest_run <- function(mm) {
-  r <- D$runs[D$runs$machine == mm & D$runs$kind == "release" & D$runs$config == "default", ]
+latest_run <- function(mm) {   # its newest profiled release
+  r <- D$runs[D$runs$machine == mm & D$runs$kind == "release" & D$runs$config == "default" &
+              D$runs$run %in% pr$run, ]
   r[which.max(r$date), ]
 }
 ```
@@ -74,7 +75,7 @@ heat <- function(mm) {
     config(displayModeBar = FALSE)
 }
 div(class = "rs-card",
-  div(class = "rs-card-title", "Every benchmark, every category (latest release)"),
+  div(class = "rs-card-title", "Every benchmark, every category (latest profiled release)"),
   div(class = "rs-card-sub", "Darker: larger share. Saturates at 80%."),
   machine_tabs(pm, heat)
 )

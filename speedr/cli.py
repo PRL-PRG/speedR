@@ -58,9 +58,19 @@ def cmd_methodology(args: argparse.Namespace) -> int:
 
 
 def cmd_build_env(args: argparse.Namespace) -> int:
-    env = build.macos_environment if args.os == "macos" else build.environment
-    for k, v in env(args.version).items():
+    if args.os == "windows":
+        env = build.macos_environment(args.version, build.WINDOWS_SETTINGS_FILE)
+        # what the source tree gets added (build-source), for the build id
+        env |= {f"append:{f}": json.dumps(t) for f, t in build.appends(args.version).items()}
+    else:
+        env = (build.macos_environment if args.os == "macos" else build.environment)(args.version)
+    for k, v in env.items():
         print(f"{k}={v}")
+    return 0
+
+
+def cmd_build_source(args: argparse.Namespace) -> int:
+    build.append_to_source(Path(args.tarball), Path(args.out), build.appends(args.version))
     return 0
 
 
@@ -134,11 +144,18 @@ def parser() -> argparse.ArgumentParser:
     mv.add_argument("--current", action="store_true", help="print only the one new runs use")
     mv.set_defaults(func=cmd_methodology)
     b = sub.add_parser("build-env", help="the compilers and configure answers to build an R "
-                       "version with (build/settings.toml, settings-macos.toml)")
-    b.add_argument("--os", choices=["linux", "macos"], default="linux")
+                       "version with (build/settings.toml, settings-macos.toml, "
+                       "settings-windows.toml)")
+    b.add_argument("--os", choices=["linux", "macos", "windows"], default="linux")
     b.add_argument("version",
                    help='a VERSION file\'s line, e.g. 4.6.2 or "4.7.0 Under development"')
     b.set_defaults(func=cmd_build_env)
+    bs = sub.add_parser("build-source", help="a copy of an R source tarball with the lines "
+                        "settings-windows.toml adds to its files for this version")
+    bs.add_argument("version", help="the VERSION file's line")
+    bs.add_argument("tarball")
+    bs.add_argument("out")
+    bs.set_defaults(func=cmd_build_source)
     v = sub.add_parser("validate-meta", help="check meta.json files against the schema")
     v.add_argument("files", nargs="+", metavar="meta.json")
     v.set_defaults(func=cmd_validate_meta)

@@ -1,3 +1,6 @@
+import io
+import tarfile
+
 import pytest
 
 from speedr import build
@@ -50,3 +53,42 @@ def test_macos_cran_settings_by_version(version, target, headerpad, curl):
     assert e["MACOSX_DEPLOYMENT_TARGET"] == target
     assert ("MAIN_LDFLAGS" in e) == headerpad
     assert ("r_cv_have_curl728" in e) == curl
+
+
+@pytest.mark.parametrize("version, older", [
+    ("4.2.0", True), ("4.3.3", True), ("4.4.3", True), ("4.5.2", False), ("4.6.2", False),
+    ("4.7.0 Under development (unstable)", False),
+])
+def test_windows_settings_by_version(version, older):
+    e = build.macos_environment(version, build.WINDOWS_SETTINGS_FILE)
+    a = build.appends(version)
+    assert ("CURL_LIBS" in e) == older
+    assert bool(a) == older   # R 4.5 and later: nothing, so their build ids stay
+    if older:
+        assert a["src/library/grDevices/src/Makefile.win"].startswith("PKG_LIBS = ")
+
+
+def _tarball(path, files):
+    with tarfile.open(path, "w:gz") as t:
+        for name, text in files.items():
+            data = text.encode()
+            m = tarfile.TarInfo(f"R-4.3.3/{name}")
+            m.size = len(data)
+            t.addfile(m, io.BytesIO(data))
+
+
+def test_append_to_source(tmp_path):
+    src, out = tmp_path / "R.tar.gz", tmp_path / "out.tar.gz"
+    _tarball(src, {"VERSION": "4.3.3\n", "src/a/Makefile.win": "X = 1"})
+    build.append_to_source(src, out, {"src/a/Makefile.win": "X = 2\n"})
+    with tarfile.open(out) as t:
+        assert t.extractfile("R-4.3.3/src/a/Makefile.win").read() == b"X = 1\nX = 2\n"
+        assert t.extractfile("R-4.3.3/VERSION").read() == b"4.3.3\n"
+
+
+def test_append_to_source_missing_file(tmp_path):
+    src, out = tmp_path / "R.tar.gz", tmp_path / "out.tar.gz"
+    _tarball(src, {"VERSION": "4.3.3\n"})
+    with pytest.raises(build.BuildError, match="no src/a/Makefile.win"):
+        build.append_to_source(src, out, {"src/a/Makefile.win": "X = 2\n"})
+    assert not out.exists()

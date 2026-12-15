@@ -81,7 +81,8 @@ project and will be refined as the pipeline is built; sections marked
   machine**.
 - Suite-level numbers are **geometric means** over the benchmarks every compared
   run could execute, and the count is always shown.
-- The **baseline** (1×) is the R version shipped in the newest Ubuntu LTS.
+- The **baseline** (1×) is the newest R release; the releases shipped in an
+  Ubuntu LTS are marked.
 - **R-devel change detection** flags a benchmark that moves by more than 2%
   with an interval excluding no change, relative to the median of the previous
   7 good nights, and confirmed by the next 3 nights.

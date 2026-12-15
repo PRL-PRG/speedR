@@ -11,12 +11,12 @@ dependencies = ["jsonschema>=4.22", "rbench"]
 # the benchmarking library underneath, comes with it: rbench pins its commit,
 # and uv.lock records both.
 [tool.uv.sources]
-rbench = { git = "https://github.com/PRL-PRG/r-benchmarks.git", rev = "05dd77d9908a9a7db3193bc9ee9232b5a082390b" }
+rbench = { git = "https://github.com/PRL-PRG/r-benchmarks.git", rev = "07a59e2638b12d8f1701d708486f1dc4db496866" }
 
-# bench with Thermal (PRL-PRG/bench#3, from the fork) until r-benchmarks pins a
-# bench that has it
+# bench with Thermal (PRL-PRG/bench#3) and Windows support, from the fork,
+# until r-benchmarks pins a bench that has them
 [tool.uv]
-override-dependencies = ["bench @ git+https://github.com/MatejKocourek/bench.git@139ab198a8b663aeef09531fa29f906053a86173"]
+override-dependencies = ["bench @ git+https://github.com/MatejKocourek/bench.git@f3edc3c9ff943693128262cb71e3bb555bf7c248"]
 
 [project.scripts]
 speedr = "speedr.cli:main"
