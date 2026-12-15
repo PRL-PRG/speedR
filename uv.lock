@@ -3,7 +3,7 @@ revision = 5
 requires-python = ">=3.12"
 
 [manifest]
-overrides = [{ name = "bench", git = "https://github.com/MatejKocourek/bench.git?rev=cd2521614729204518b9f907932b3a3822fb6d31" }]
+overrides = [{ name = "bench", git = "https://github.com/MatejKocourek/bench.git?rev=f3edc3c9ff943693128262cb71e3bb555bf7c248" }]
 
 [[package]]
 name = "attrs"
@@ -17,7 +17,7 @@ wheels = [
 [[package]]
 name = "bench"
 version = "0.1.0"
-source = { git = "https://github.com/MatejKocourek/bench.git?rev=cd2521614729204518b9f907932b3a3822fb6d31#cd2521614729204518b9f907932b3a3822fb6d31" }
+source = { git = "https://github.com/MatejKocourek/bench.git?rev=f3edc3c9ff943693128262cb71e3bb555bf7c248#f3edc3c9ff943693128262cb71e3bb555bf7c248" }
 dependencies = [
     { name = "cattrs" },
     { name = "rich" },

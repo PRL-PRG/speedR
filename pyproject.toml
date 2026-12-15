@@ -16,7 +16,7 @@ rbench = { git = "https://github.com/PRL-PRG/r-benchmarks.git", rev = "07a59e263
 # bench with Thermal (PRL-PRG/bench#3) and Windows support, from the fork,
 # until r-benchmarks pins a bench that has them
 [tool.uv]
-override-dependencies = ["bench @ git+https://github.com/MatejKocourek/bench.git@cd2521614729204518b9f907932b3a3822fb6d31"]
+override-dependencies = ["bench @ git+https://github.com/MatejKocourek/bench.git@f3edc3c9ff943693128262cb71e3bb555bf7c248"]
 
 [project.scripts]
 speedr = "speedr.cli:main"
