@@ -102,6 +102,38 @@ machine, its results are compared only with its own.
   - no CPU temperature record and no profile pass (both Linux's); instruction
     counts include the kernel's (counting user space alone needs root).
 
+## R on Windows {#windows}
+
+Windows measures GNU R the way Windows users run it: natively, built the way
+CRAN builds R for Windows. The machine is `kabylake-win`: the same i7-7700K
+box as one of `kabylake`'s, at the same fixed 4.2 GHz, restarted into Windows
+Server 2025 (Server Core, which it keeps on the same disk) for its jobs. Its
+results are compared only with its own, as every machine's; the hardware being
+the same, they also show what the operating system and its toolchain change.
+
+- **Built the way CRAN builds its Windows installer**: CRAN's Rtools45 (GCC
+  14, its libraries; toolchain 6768), `make all recommended` in
+  `src/gnuwin32`, CRAN's `-O3`, R's own BLAS and LAPACK, the recommended
+  packages. As on Linux, **one toolchain for every version**, frozen. Unlike
+  CRAN: no installer, and R's own programs and DLLs, and the packages
+  installed into it, are linked without address-space randomisation.
+- **The same four code layouts**: the filler is the first object of
+  `R.dll`'s link, and a layout is a copy of the build with that `R.dll`.
+- **A run is the same**: four processes per benchmark, one per layout, each 1
+  warm-up and 4 measured iterations, the same order and the sentinel (the
+  same benchmarks on R 4.5.2 built here, against the machine's own
+  reference). Windows is kept quiet the way the Linux nodes are: no updates,
+  no antivirus, no telemetry, indexing or scheduled maintenance, nobody
+  logged in, the high-performance power plan; before each job its memory is
+  emptied as after a boot. What differs, because Windows offers no other way:
+  - the benchmarks are pinned to core 3, at High priority, but Windows has no
+    safe way to reserve that core: its own threads may still run there;
+  - Windows' own libraries move at every boot and its heap randomises the
+    order of R's allocations, so address-space randomisation counts as on;
+  - no CPU temperature record, no profile pass and no instruction counts;
+    R's CPU time on Windows moves in 10 ms steps (its elapsed time, which is
+    what is measured, in microseconds).
+
 ## Other implementations {#implementations}
 
 speedR measures other implementations of R next to GNU R, each against the

@@ -31,9 +31,10 @@ class TimingParams(rb.RbenchHarnessParams):
     env: str = field(default="", metadata={
         "metavar": "'K=V ...'",
         "help": "More environment for R, the implementation's (impls/<name>/impl.toml)."})
-    counters: bool = field(default=True, metadata={
+    counters: bool = field(default=sys.platform != "win32", metadata={
         "help": "Count each iteration's instructions and cycles (the harness's RBENCH_COUNTERS; "
-                "Linux: user space, macOS: user and kernel). Without them: --no-counters."})
+                "Linux: user space, macOS: user and kernel; Windows has none). "
+                "Without them: --no-counters."})
     record_failures: bool = field(default=False, metadata={
         "help": "Exit 0 when benchmarks fail: their failures are the result (an implementation "
                 "that cannot run them), not the pass's. Without it, as bench: 1."})

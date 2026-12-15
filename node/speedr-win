@@ -1,0 +1,71 @@
+#!/bin/bash
+# speedR's job on a Windows partition. Slurm runs a Windows node's jobs on the
+# controller (prlprg-bench-infra WINDOWS.md), so this runs there, from the
+# controller's checkout, and works on the machine through prlprg-bench-win: it
+# copies the checkout over (without .git and .venv; uv syncs its own), runs
+# node/speedr-win-node there in Rtools45's bash and copies a run's results
+# into the spool. Windows' ssh has scp, not rsync: a tarball each way.
+#
+#   speedr-win build VERSION                 build R (cached by build id)
+#   speedr-win sentinel                      the sentinel alone
+#   speedr-win run VERSION [timing.py args]  build if need be, sentinel, timing pass
+#                                            -> the spool, run.env last
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+spool=${SPEEDR_SPOOL:-/srv/speedr/spool}
+win=prlprg-bench-win
+# the prolog's probe of the machine, on the controller
+probe=/run/prlprg-bench/probe-${SLURMD_NODENAME:-}.json
+remote=speedr   # the copy of the checkout, in the job account's home
+
+on_win() {  # SPEEDR-WIN-NODE ARGS... (words without spaces or quotes)
+    # cmd, not PowerShell, runs it: PowerShell makes a native program's stderr
+    # error records (and its own exit status 1 of any other: hence $LASTEXITCODE)
+    "$win" "cmd /c \"C:\\rtools45\\usr\\bin\\bash.exe -l %USERPROFILE%/$remote/node/speedr-win-node \
+SPEEDR_MACHINE=${SLURM_JOB_PARTITION:-kabylake-win} SPEEDR_NODE=${SLURMD_NODENAME:-} \
+SPEEDR_JOB=${SLURM_JOB_ID:-} SPEEDR_COMMIT=$commit $* 2>&1\"; exit \$LASTEXITCODE"
+}
+
+commit=$(git -C "$repo" rev-parse HEAD)
+tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+tar -czf "$tmp/speedr.tgz" -C "$repo" --exclude=./.git --exclude=./.venv --exclude=__pycache__ \
+    --exclude='./site/_*' .
+scp -q -S "$win" "$tmp/speedr.tgz" win:speedr.tgz
+# the copy replaced, its environment kept (as rsync --delete --exclude .venv)
+"$win" "New-Item -ItemType Directory -Force $remote | Out-Null; Get-ChildItem $remote -Force -Exclude .venv | Remove-Item -Recurse -Force; tar -xzf speedr.tgz -C $remote; Remove-Item speedr.tgz"
+on_win setup
+
+cmd=${1:-}; shift || true
+case $cmd in
+build|sentinel)
+    on_win "$cmd" "$@"
+    ;;
+run)
+    v=$1; shift
+    built=$(on_win build "$v") || { echo "$built"; exit 1; }
+    echo "$built"
+    rc=0; log=$(on_win run "$v" "$@" | tee /dev/stderr) || rc=$?
+    out=$(echo "$log" | tr -d '\r' | sed -n 's/^results: //p' | tail -1)
+    if [ "$rc" = 3 ]; then
+        echo "sentinel failed: not running the timing pass on Windows"
+        if [ -n "${SLURM_JOB_ID:-}" ]; then   # keep the job, held, for when the box is fixed
+            scontrol update jobid="$SLURM_JOB_ID" comment="sentinel failed on Windows"
+            scontrol requeuehold "$SLURM_JOB_ID"
+        fi
+        exit 1
+    fi
+    [ -n "$out" ] || exit 1
+    # into the spool as <label>/<run_id>/, the probe added, run.env last:
+    # the controller ingests a run once it has arrived
+    run=${out#*/results/}; dest=$spool/$run; mkdir -p "$dest"
+    on_win pack "$run"
+    scp -q -S "$win" win:speedr-work/results.tgz "$tmp/results.tgz"
+    tar -xzf "$tmp/results.tgz" -C "$dest" --exclude=./run.env.new
+    [ -r "$probe" ] && cp "$probe" "$dest/probe.json"
+    tar -xzf "$tmp/results.tgz" -C "$dest" ./run.env.new
+    mv "$dest/run.env.new" "$dest/run.env"
+    echo "results: $dest"
+    exit $rc
+    ;;
+*) echo "usage: $0 build VERSION | sentinel | run VERSION [timing args]" >&2; exit 2 ;;
+esac

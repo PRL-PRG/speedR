@@ -126,7 +126,7 @@ SPEEDR_RESULTS_ROOT=../../speedR-results ./render.sh       # real data, one site
 | 6 | nightly R-devel and change detection | |
 | 7 | backfill of 3.x releases | |
 | 8 | configurations: no-bytecode, LTO, GC variants, PGO | |
-| 9 | more platforms: Linux arm64, macOS, Windows | |
+| 9 | more platforms: Linux arm64, macOS, Windows | macOS and Windows: GNU R releases (methodology 0.5); nightly later |
 
 ## Contributing
 

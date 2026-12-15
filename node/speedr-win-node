@@ -1,0 +1,236 @@
+#!/bin/bash
+# speedR on Windows, natively (no containers): what node/speedr-node does on a
+# Linux node, for GNU R releases. node/speedr-win runs it there, in Rtools45's
+# bash, as the machine's job account, from a copy of the controller's checkout;
+# the results go back to the controller's spool through it.
+#
+#   speedr-win-node [NAME=VALUE...] setup    uv and git for the job account, speedR's environment
+#   speedr-win-node [NAME=VALUE...] resolve VERSION
+#                                            download the release (4.5.2): its label
+#   speedr-win-node [NAME=VALUE...] id|build LABEL
+#                                            the build id | build R (cached by build id)
+#                                            in $work/r/<id>, and its layouts
+#   speedr-win-node [NAME=VALUE...] sentinel the sentinel alone
+#   speedr-win-node [NAME=VALUE...] pack LABEL/RUN_ID
+#                                            a run's results as $work/results.tgz
+#   speedr-win-node [NAME=VALUE...] run LABEL [timing.py args]
+#                                            sentinel, then one pass of the suite per code
+#                                            layout -> $work/results/LABEL/RUN_ID/ (run.env.new)
+#
+# The NAME=VALUE words come first and are exported (cmd, which starts this,
+# has no `NAME=VALUE command`): node/speedr-win sets SPEEDR_MACHINE
+# (machines/<name>.toml), SPEEDR_NODE, SPEEDR_JOB and SPEEDR_COMMIT (the Slurm
+# node, job and the checkout's commit: this copy has no .git). How a version is
+# built: build/build-r-windows.sh.
+#
+# The benchmarks run pinned to CPU 3 and at High priority (WINDOWS.md): the
+# driver is started so, and R inherits both from it (bench on Windows).
+set -euo pipefail
+while [ $# -gt 0 ]; do case $1 in [A-Z]*=*) export "${1?}"; shift ;; *) break ;; esac; done
+repo=$(cd "$(dirname "$0")/.." && pwd)
+work=${SPEEDR_WORK:-$(cygpath "$USERPROFILE")/speedr-work}
+tools=$(cygpath "$USERPROFILE")/.local
+export PATH=$tools/bin:$tools/mingit/cmd:$PATH
+# the code layouts, as on Linux (node/speedr-node, methodology 0.5)
+layouts="0 1000 2100 3300"
+cpu=3   # the benchmark CPU, as on the Linux nodes
+cran=https://cloud.r-project.org/src/contrib
+extra_pkg=clusterGeneration
+mkdir -p "$work/src" "$work/results" "$work/r"
+# Windows' Python ends its lines with CR LF
+speedr() { "$repo/.venv/Scripts/speedr.exe" "$@" | tr -d '\r'; }
+
+# the job account's tools, pinned: uv as on the Linux nodes (prlprg-bench-infra
+# uv_version), and git, which uv fetches speedR's git dependencies with
+uv_zip=https://github.com/astral-sh/uv/releases/download/0.13.6/uv-x86_64-pc-windows-msvc.zip
+uv_sha256=a2a8820d5eea32f08ef467ef3b7f66883a9b076d5737a2fc2fbb5f458d1bb50f
+git_zip=https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip
+git_sha256=e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28
+
+fetch() {  # URL SHA256 -> the file, in $tools/cache, checked
+    local f=$tools/cache/${1##*/}
+    mkdir -p "$tools/cache"
+    if ! { [ -s "$f" ] && echo "$2  $f" | sha256sum -c --quiet 2>/dev/null; }; then
+        curl -fsSL -o "$f" "$1"; echo "$2  $f" | sha256sum -c --quiet
+    fi
+    echo "$f"
+}
+
+setup() {
+    if ! uv --version 2>/dev/null | grep -q '^uv 0\.13\.6 '; then
+        mkdir -p "$tools/bin"
+        /c/Windows/System32/tar.exe -xf "$(cygpath -w "$(fetch "$uv_zip" "$uv_sha256")")" -C "$(cygpath -w "$tools/bin")"
+    fi
+    if ! git --version 2>/dev/null | grep -q '^git version 2\.56\.1\.windows\.2$'; then
+        rm -rf "$tools/mingit"; mkdir -p "$tools/mingit"
+        /c/Windows/System32/tar.exe -xf "$(cygpath -w "$(fetch "$git_zip" "$git_sha256")")" -C "$(cygpath -w "$tools/mingit")"
+    fi
+    # no dev tools: some have no wheels for Windows
+    (cd "$repo" && uv sync -q --frozen --no-dev)
+}
+
+tarball_file() {  # TARBALL NAME -> first line of the top-level file NAME
+    local m; m=$(tar -tzf "$1" | awk -v n="$2" '$0 ~ "^[^/]+/" n "$" && !f { print; f = 1 }')
+    [ -n "$m" ] || return 0
+    tar -xzOf "$1" "$m" | head -n 1
+}
+
+tarball() { echo "$work/src/R-$1.tar.gz"; }
+source_version() { tarball_file "$(tarball "$1")" VERSION; }
+source_date() {
+    tar -xzOf "$(tarball "$1")" "R-$1/SVN-REVISION" | sed -n 's/^Last Changed Date: *//p' | head -1
+}
+
+extra_pkg_file() {  # LABEL -> the extra package's tarball current on CRAN at the date of its R
+    curl -fsSL "$cran/Archive/$extra_pkg/" "$cran/" |
+        grep -o -E ">${extra_pkg}_[0-9.-]+\\.tar\\.gz</a> +[0-9-]+" | sed -E 's/^>//; s#</a> +# #' |
+        awk -v d="$(source_date "$1")" '$2 <= d' | sort -k2 | tail -1 | cut -d' ' -f1
+}
+
+resolve() {  # VERSION -> label; its tarball is then $(tarball <label>)
+    [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Windows measures GNU R releases (4.5.2), not $1" >&2; exit 2; }
+    [ -s "$(tarball "$1")" ] ||
+        curl -fsSL -o "$(tarball "$1")" "https://cloud.r-project.org/src/base/R-${1%%.*}/R-$1.tar.gz"
+    echo "$1"
+}
+
+toolchain() {  # what builds R here: Rtools (GCC and its libraries), Tcl/Tk, the cluster's build-r.sh
+    {
+        /x86_64-w64-mingw32.static.posix/bin/gcc --version | head -1
+        echo "Rtools $(cat /x86_64-w64-mingw32.static.posix/.version)"
+        basename /c/ProgramData/prlprg-bench/downloads/tcltk-*.zip
+        sha256sum < /c/ProgramData/prlprg-bench/build-r.sh
+    } | sha256sum | cut -c1-64
+}
+
+build_id() {  # LABEL -> id (source, recipe, package, toolchain)
+    local recipe
+    recipe=$(sha256sum < "$repo/build/build-r-windows.sh" | cut -c1-16)
+    "$repo/.venv/Scripts/python.exe" -c '
+import sys
+from speedr.ids import build_id
+source, toolchain, package, layouts, recipe = sys.argv[1:]
+flags = {"configure": "CRAN Windows (build/build-r-windows.sh)", "packages": package,
+         "layouts": layouts, "recipe": recipe}
+print(build_id("gnur", source, "default", flags, toolchain))' \
+        "$(sha256sum "$(tarball "$1")" | cut -d' ' -f1)" "$(toolchain)" \
+        "$(extra_pkg_file "$1")" "$layouts" "$recipe" | tr -d '\r'
+}
+
+r_home() {  # ID PAD -> R's home at that layout
+    if [ "$2" = 0 ]; then echo "$work/r/$1"; else echo "$work/r/$1/layout/$2"; fi
+}
+
+bench() {  # R_HOME timing.py ARGS... (setup() caches inputs in the benchmarks' data/: start without them)
+    local home=$1; shift
+    find "$repo/.venv" -path '*/rbench/benchmarks/*/data' -prune -exec rm -rf {} +
+    # pinned and at High priority: `start` sets both for the driver, R inherits them
+    (cd "$repo" && OMP_NUM_THREADS=1 cmd //c start //b //wait //affinity "$(printf %x $((1 << cpu)))" //high \
+        "$(cygpath -w .venv/Scripts/python.exe)" drivers/timing.py --no-progress \
+        --R "$(cygpath -m "$home/bin/x64/Rterm.exe")" --library-path "$(cygpath -m "$home/library")" "$@")
+}
+
+machine() {
+    [ -n "${SPEEDR_MACHINE:-}" ] || { echo "no machine: set SPEEDR_MACHINE (machines/<name>.toml)" >&2; exit 2; }
+    echo "$SPEEDR_MACHINE"
+}
+
+sentinel() {  # MACHINE DIR -> DIR/sentinel.json; exit status 3: failed
+    local version include runs iterations warmups id rc=0
+    eval "$(speedr sentinel --plan)"
+    id=$(build_id "$(resolve "$version")")
+    [ -x "$(r_home "$id" 0)/bin/x64/Rterm.exe" ] || "$0" build "$version" >&2
+    bench "$(r_home "$id" 0)" --include "$include" --runs "$runs" --iterations "$iterations" \
+        --warmups "$warmups" --json "$(cygpath -m "$2/sentinel-timing.json")" \
+        --dir "$(cygpath -m "$2/sentinel-exec")" >/dev/null || true
+    speedr sentinel "$(cygpath -m "$2/sentinel-timing.json")" "$1" > "$2/sentinel.json" || rc=$?
+    echo "sentinel: $(tr -d '\r\n ' < "$2/sentinel.json" | grep -o '"deviation":[^,]*,"status":"[a-z]*"')"
+    return $rc
+}
+
+os_info() {  # NAME -> one line about Windows (PowerShell: the registry, CIM)
+    powershell -NoProfile -Command "$1" | tr -d '\r'
+}
+
+cmd=${1:-}; shift || true
+case $cmd in
+setup)
+    setup
+    ;;
+resolve)
+    resolve "$1"
+    ;;
+id)
+    build_id "$1"
+    ;;
+build)
+    l=$(resolve "$1"); id=$(build_id "$l"); prefix=$work/r/$id
+    if [ -x "$prefix/bin/x64/Rterm.exe" ]; then echo "R $l: cached build $id"; exit 0; fi
+    echo "R $l: building $id"
+    pkg=$(extra_pkg_file "$l")
+    [ -s "$work/src/$pkg" ] || curl -fsL -o "$work/src/$pkg" "$cran/$pkg" ||
+        curl -fsSL -o "$work/src/$pkg" "$cran/Archive/$extra_pkg/$pkg"
+    rm -rf "$prefix"
+    if ! SPEEDR_LAYOUTS=$layouts "$repo/build/build-r-windows.sh" "$(tarball "$l")" "$prefix" \
+            "$work/src/$pkg" > "$work/build-$l.log" 2>&1; then
+        echo "R $l: build failed, see $work/build-$l.log"; tail -20 "$work/build-$l.log"; rm -rf "$prefix"; exit 1
+    fi
+    {
+        echo "source=$l"; echo "version=$(source_version "$l")"; echo "date=$(source_date "$l")"
+        echo "id=$id"; echo "package=$pkg"; echo "configure=CRAN Windows (build/build-r-windows.sh)"
+        echo "toolchain=$(toolchain)"; echo "compiler=$(/x86_64-w64-mingw32.static.posix/bin/gcc --version | head -1)"
+    } > "$prefix/speedr-build.env"
+    echo "R $l: built $id"
+    ;;
+pack)   # RUN (LABEL/RUN_ID) -> $work/results.tgz, for node/speedr-win to fetch
+    tar -czf "$work/results.tgz" -C "$work/results/$1" .
+    ;;
+sentinel)
+    out=$work/sentinel/$(date -u +%Y%m%dT%H%M%SZ); mkdir -p "$out"
+    sentinel "$(machine)" "$out" && echo "$out/sentinel.json"
+    ;;
+run)
+    l=$(resolve "$1"); shift
+    machine=$(machine); id=$(build_id "$l")
+    [ -x "$(r_home "$id" 0)/bin/x64/Rterm.exe" ] || { echo "R $l: no build $id; run '$0 build $l' first"; exit 1; }
+    run_id=$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 3)
+    out=$work/results/$l/$run_id; mkdir -p "$out"
+    cp "$work/r/$id/speedr-build.env" "$out/"
+    started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    boot=$(os_info '[int64]((Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToUniversalTime() - [datetime]"1970-01-01").TotalSeconds')
+    uptime=$(( $(date +%s) - boot ))
+    os=$(os_info '$v = Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion"; "$($v.ProductName) $($v.DisplayVersion) (build $($v.CurrentBuild).$($v.UBR))"')
+    echo "R $l (build $id) on $machine: run $run_id, $os"
+
+    rc=0; sentinel "$machine" "$out" || rc=$?
+    [ "$rc" = 0 ] || { echo "results: $out"; exit "$rc"; }
+
+    # one pass of the suite per layout, one process per benchmark in each
+    rc=0; k=0
+    for pad in $layouts; do
+        k=$((k + 1))
+        bench "$(r_home "$id" "$pad")" --runs 1 --json "$(cygpath -m "$out/timing-$k.json")" \
+            --csv "$(cygpath -m "$out/timing-$k.csv")" --dir "$(cygpath -m "$out/exec-$k")" "$@" || rc=$?
+    done
+    speedr merge-passes "$(cygpath -m "$out")"/timing-[0-9]*.json > "$out/timing.json" || rc=1
+    {
+        echo "run_id=$run_id"; echo "label=$l"; echo "machine=$machine"; echo "node=${SPEEDR_NODE:-$(hostname)}"
+        echo "job=${SPEEDR_JOB:-}"; echo "config=default"
+        echo "methodology=$(speedr methodology --current)"
+        echo "started=$started"; echo "finished=$(date -u +%Y-%m-%dT%H:%M:%SZ)"; echo "exit=$rc"
+        echo "kernel=Windows NT $(os_info '[Environment]::OSVersion.Version.ToString()')"; echo "cmdline="
+        echo "os_release=$os"
+        # Windows has no boot id: its boot time stands for it
+        echo "boot_id=windows-boot-$boot"; echo "uptime_s=$uptime"
+        # R's own images are linked without ASLR; Windows' DLLs and the heap are not
+        echo "cpuset=$cpu"; echo "aslr=1"
+        echo "source_sha256=$(sha256sum "$(tarball "$l")" | cut -d' ' -f1)"
+        echo "speedr=${SPEEDR_COMMIT:-}"
+        speedr suite | awk '{ print $1 "=" $2 }'
+        echo "layouts=$layouts"
+    } > "$out/run.env.new"
+    echo "results: $out"
+    exit $rc
+    ;;
+*) echo "usage: $0 [NAME=VALUE...] setup | resolve VERSION | id|build LABEL | sentinel | pack RUN | run LABEL [timing args]" >&2; exit 2 ;;
+esac

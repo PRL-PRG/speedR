@@ -36,6 +36,9 @@ from . import machines, meta, profile, results
 SUITE_REPO = "https://github.com/PRL-PRG/r-benchmarks"
 # speedr-build.env keys that describe the build; the rest are its settings
 BUILD_KEYS = {"source", "version", "date", "id", "toolchain"}
+# the compilers of CRAN's recipe, on the systems R is built the CRAN way
+# (build/build-r-macos.sh, build/build-r-windows.sh)
+CRAN_COMPILERS = {"macos": "Apple clang, gfortran 14.2", "windows": "Rtools45 (GCC 14)"}
 
 SAMPLE_COLUMNS = ["benchmark", "process", "time_ms", "gc_ms", "max_rss_mb",
                   "cpu_temp_max", "cpu_throttle", "suspect", "instructions", "cycles"]
@@ -307,16 +310,17 @@ def rebuild_index(mdir: Path) -> None:
     machine_rows = []
     for name, host in sorted(latest_host.items()):
         reg = registry.get(name)
-        linux = reg is None or reg.os == "linux"
+        system = reg.os if reg else "linux"
         versions = [r["version"] for r in runs if r["machine"] == name and r["kind"] == "release"]
         machine_rows.append({
             "machine": name, "os": reg.os if reg else "", "arch": reg.arch if reg else "",
             "cpu": reg.cpu if reg else "",
-            "kernel": (f"Linux {host['kernel']} ({host['os_release']})" if linux
+            "kernel": (f"Linux {host['kernel']} ({host['os_release']})" if system == "linux"
                        else f"{host['os_release']}, {host['kernel']}"),
             "toolchain": (f"GCC 16 (gcc:16), R's own BLAS; image {host['toolchain'][:19]}…"
-                          if linux else "CRAN's recipe: Apple clang, gfortran 14.2, R's own "
-                          f"BLAS; toolchain {host['toolchain'][:12]}…"),
+                          if system == "linux" else
+                          f"CRAN's recipe: {CRAN_COMPILERS[system]}, R's own BLAS; "
+                          f"toolchain {host['toolchain'][:12]}…"),
             "profiler": reg.profiler if reg else "", "profiles": reg.profiles if reg else "",
             "wake": reg.wake if reg else "",
             "first_version": min(versions, key=_version_key) if versions else "",
